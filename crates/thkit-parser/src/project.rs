@@ -212,6 +212,20 @@ pub fn load_project(thconfig: &Path) -> Result<LoadedProject, ReadError> {
     load(thconfig, &mut ProjectCache::default(), true)
 }
 
+/// [`load_project`], with a cache shared by several projects: the trees hold only the data files
+/// that the cache did not know yet, so a set of projects gives each data file once. The
+/// configuration files are always given.
+///
+/// # Errors
+///
+/// See [`read_project`].
+pub fn load_project_cached(
+    thconfig: &Path,
+    cache: &mut ProjectCache,
+) -> Result<LoadedProject, ReadError> {
+    load(thconfig, cache, true)
+}
+
 /// What the loading of a project keeps of each data file, for the next projects that read it.
 #[derive(Debug, Default)]
 pub struct ProjectCache {

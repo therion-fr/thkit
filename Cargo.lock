@@ -955,6 +955,15 @@ name = "thkit-testkit"
 version = "0.1.0"
 
 [[package]]
+name = "thkit-visit"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "thkit-parser",
+ "thkit-testkit",
+]
+
+[[package]]
 name = "time"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
