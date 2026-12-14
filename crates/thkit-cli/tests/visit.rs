@@ -231,6 +231,14 @@ fn refuses_a_comparison_that_proves_nothing_or_leaves_the_repository() {
         &compare,
         "error: thconfig gives no shot: no comparison\n",
     );
+    // A thconfig that no project has.
+    let tree = repository();
+    expect(
+        &tree,
+        Fake::Same,
+        &["--compare", "none/thconfig"],
+        "error: none/thconfig is not the thconfig of a project of the repository\n",
+    );
     // A project that does not read the moved file.
     let tree = repository();
     tree.write("other/thconfig", b"source other.th\n");

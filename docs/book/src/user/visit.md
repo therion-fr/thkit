@@ -76,7 +76,9 @@ reference that goes through the survey:
 - the station that places an image in `xtherion`.
 
 The command refuses a name that is not a Therion identifier, and a name that a neighbour survey
-already has.
+already has. A file that the projects read under several surveys gives the survey one full name
+for each, for example a cave read alone and in a network: the command fixes the references to
+each of these names.
 
 The command writes each file first to a temporary file next to it. If one of these writes fails,
 no file of the repository changes.

@@ -1,15 +1,16 @@
 //! Rename a survey, and fix every reference that goes through it (rules V-18 to V-20 of
 //! `docs/specs/spec-visiteurs.md`).
 
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
-use thkit_parser::tree::{Arg, Block, BlockKind, Command, LineKind, TextLine, Typed};
+use thkit_parser::tree::{Arg, Block, BlockKind, Command, LineKind, Position, TextLine, Typed};
 use thkit_parser::typed::TypedOption;
 
-use crate::corpus::Corpus;
+use crate::corpus::{Corpus, CorpusError};
 use crate::edit::{Batch, EditError, quote};
 use crate::relocate::TransformError;
-use crate::visit::{Context, Visitor, walk_files};
+use crate::visit::{Context, Visitor, walk_file, walk_files};
 
 /// The batch that renames the survey of full name `full` (`b.part.cave`) to `new`, and fixes the
 /// references (rules V-18 to V-20).
@@ -20,6 +21,21 @@ use crate::visit::{Context, Visitor, walk_files};
 /// identifier, or if a neighbour survey already has this name; [`TransformError::Edit`] if a
 /// reference cannot be written in place.
 pub fn rename_survey(corpus: &Corpus, full: &str, new: &str) -> Result<Batch, TransformError> {
+    rename_survey_names(corpus, full, new).map(|(batch, _)| batch)
+}
+
+/// [`rename_survey`], with every full name of the survey, written as Therion writes it
+/// (`b.part.cave`): the name asked for first, then one for each other context of the file that
+/// defines it (rule V-18).
+///
+/// # Errors
+///
+/// As [`rename_survey`].
+pub fn rename_survey_names(
+    corpus: &Corpus,
+    full: &str,
+    new: &str,
+) -> Result<(Batch, Vec<String>), TransformError> {
     let refuse = |reason: &str| {
         TransformError::Refused(format!(
             "cannot rename the survey {full} to {new}: {reason}"
@@ -33,25 +49,138 @@ pub fn rename_survey(corpus: &Corpus, full: &str, new: &str) -> Result<Batch, Tr
     if target.iter().any(|name| !is_keyword(name)) {
         return Err(refuse("the name is not a Therion survey name"));
     }
+    let first = walk_rename(corpus, std::slice::from_ref(&target), new)?;
+    // A file read under several surveys gives a survey several full names, one for each context
+    // of the file: the rename follows every name of the survey asked for (rule V-18).
+    let mut targets: Vec<Vec<String>> = Vec::new();
+    let mut memo = BTreeMap::new();
+    for (file, surveys) in &first.candidates {
+        let own = corpus.context(file).len();
+        let local = surveys.get(own..).unwrap_or_default();
+        let names: Vec<Vec<String>> = full_contexts(corpus, file, &mut memo, &mut Vec::new())?
+            .into_iter()
+            .map(|context| {
+                context
+                    .iter()
+                    .chain(local)
+                    .chain(target.last())
+                    .cloned()
+                    .collect()
+            })
+            .collect();
+        if names.contains(&target) {
+            for name in names {
+                if !targets.contains(&name) {
+                    targets.push(name);
+                }
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Err(refuse("the survey does not exist"));
+    }
+    let rename = if targets == [target.clone()] && first.defined > 0 {
+        first
+    } else {
+        // The name asked for comes first: the other walks look for its last name.
+        targets.sort_by_key(|name| name != &target);
+        walk_rename(corpus, &targets, new)?
+    };
+    if rename.neighbour {
+        return Err(refuse("a neighbour survey has this name"));
+    }
+    let names = rename
+        .targets
+        .iter()
+        .map(|name| name.iter().rev().cloned().collect::<Vec<_>>().join("."))
+        .collect();
+    Ok((rename.batch, names))
+}
+
+/// Walks the corpus once, to rename the survey of these full names.
+fn walk_rename<'a>(
+    corpus: &Corpus,
+    targets: &'a [Vec<String>],
+    new: &'a str,
+) -> Result<Rename<'a>, TransformError> {
     let mut rename = Rename {
-        target: &target,
+        targets,
         new,
         batch: Batch::default(),
         defined: 0,
+        candidates: Vec::new(),
         neighbour: false,
         error: None,
     };
     walk_files(corpus, &mut rename)?;
-    if let Some(error) = rename.error {
-        return Err(error.into());
+    match rename.error.take() {
+        Some(error) => Err(error.into()),
+        None => Ok(rename),
     }
-    if rename.defined == 0 {
-        return Err(refuse("the survey does not exist"));
+}
+
+/// Every survey context of `file`, outermost first: one for each chain of inclusions that
+/// reads it. A file that no inclusion reads (a `thconfig`) has its own context.
+fn full_contexts(
+    corpus: &Corpus,
+    file: &Path,
+    memo: &mut BTreeMap<PathBuf, BTreeSet<Vec<String>>>,
+    stack: &mut Vec<PathBuf>,
+) -> Result<BTreeSet<Vec<String>>, CorpusError> {
+    struct Where {
+        positions: Vec<Position>,
+        found: BTreeSet<Vec<String>>,
     }
-    if rename.neighbour {
-        return Err(refuse("a neighbour survey has this name"));
+    impl Visitor for Where {
+        fn command(&mut self, command: &Command, context: &Context<'_>) {
+            if command
+                .args
+                .iter()
+                .any(|arg| self.positions.contains(&arg.position))
+            {
+                self.found.insert(context.surveys.to_vec());
+            }
+        }
     }
-    Ok(rename.batch)
+    if let Some(known) = memo.get(file) {
+        return Ok(known.clone());
+    }
+    let mut by_file: BTreeMap<&PathBuf, Vec<Position>> = BTreeMap::new();
+    for link in &corpus.links {
+        if link.target == file
+            && let Some(position) = link.position
+        {
+            by_file.entry(&link.file).or_default().push(position);
+        }
+    }
+    let mut found = BTreeSet::new();
+    // A cycle of inclusions, or no inclusion: the context of the corpus.
+    if by_file.is_empty() || stack.iter().any(|seen| seen == file) {
+        found.insert(corpus.context(file).to_vec());
+        return Ok(found);
+    }
+    stack.push(file.to_path_buf());
+    for (including, positions) in by_file {
+        let tree = corpus.tree(including)?;
+        let mut visitor = Where {
+            positions,
+            found: BTreeSet::new(),
+        };
+        walk_file(corpus, &tree, &mut visitor);
+        // The walk sees the including file in its own context: keep the surveys around the
+        // inclusion, and put each context of the including file before them.
+        let own = corpus.context(including).len();
+        let outer = full_contexts(corpus, including, memo, stack)?;
+        for local in visitor.found {
+            let local = local.get(own..).unwrap_or_default();
+            for context in &outer {
+                found.insert(context.iter().chain(local).cloned().collect());
+            }
+        }
+    }
+    stack.pop();
+    memo.insert(file.to_path_buf(), found.clone());
+    Ok(found)
 }
 
 /// `true` if Therion reads `text` as an identifier (`th_is_keyword`).
@@ -98,10 +227,15 @@ pub fn rename_in_path(
 }
 
 struct Rename<'a> {
-    target: &'a [String],
+    /// The full names of the survey, outermost first: one for each context of the file that
+    /// defines it.
+    targets: &'a [Vec<String>],
     new: &'a str,
     batch: Batch,
     defined: usize,
+    /// Each survey of the same name as the renamed one, in any context: its file and the
+    /// surveys around it, outermost first.
+    candidates: Vec<(PathBuf, Vec<String>)>,
     neighbour: bool,
     error: Option<EditError>,
 }
@@ -123,7 +257,7 @@ impl Rename<'_> {
             return None;
         }
         match reference {
-            Reference::Survey => rename_in_path(text, context, self.target, self.new),
+            Reference::Survey => self.rename_path(text, context),
             Reference::Station | Reference::Object => {
                 let (name, rest) = text.split_once('@')?;
                 let (path, point) = match reference {
@@ -133,7 +267,7 @@ impl Rename<'_> {
                     },
                     _ => (rest, None),
                 };
-                let path = rename_in_path(path, context, self.target, self.new)?;
+                let path = self.rename_path(path, context)?;
                 Some(match point {
                     Some(point) => format!("{name}@{path}:{point}"),
                     None => format!("{name}@{path}"),
@@ -150,15 +284,24 @@ impl Rename<'_> {
         }
     }
 
+    fn rename_path(&self, written: &str, context: &[String]) -> Option<String> {
+        self.targets
+            .iter()
+            .find_map(|target| rename_in_path(written, context, target, self.new))
+    }
+
     fn is_target(&self, context: &[String], id: &str) -> bool {
-        context.len() + 1 == self.target.len()
-            && context.iter().zip(self.target).all(|(a, b)| a == b)
-            && self.target.last().is_some_and(|last| last == id)
+        self.targets.iter().any(|target| {
+            context.len() + 1 == target.len()
+                && context.iter().zip(target).all(|(a, b)| a == b)
+                && target.last().is_some_and(|last| last == id)
+        })
     }
 
     fn is_sibling(&self, context: &[String]) -> bool {
-        context.len() + 1 == self.target.len()
-            && context.iter().zip(self.target).all(|(a, b)| a == b)
+        self.targets.iter().any(|target| {
+            context.len() + 1 == target.len() && context.iter().zip(target).all(|(a, b)| a == b)
+        })
     }
 }
 
@@ -171,6 +314,10 @@ impl Visitor for Rename<'_> {
             return;
         };
         let file = &context.file.path;
+        if self.targets[0].last() == Some(&arg.text) {
+            self.candidates
+                .push((file.clone(), context.surveys.to_vec()));
+        }
         if self.is_target(context.surveys, &arg.text) {
             self.defined += 1;
             if let Err(error) = self.batch.replace_arg(file, arg, self.new) {

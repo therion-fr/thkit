@@ -76,18 +76,21 @@ pub(crate) fn run(options: &Options) -> Result<String, String> {
                 continue;
             }
         };
+        // A file counts once, whatever the number of its faults.
+        let mut faulty = false;
         if file.write() != file.bytes {
-            changed += 1;
+            faulty = true;
             let _ = writeln!(report, "{shown}: the tree does not give the file back");
         }
         for position in file.span_mismatches() {
-            changed += 1;
+            faulty = true;
             let _ = writeln!(
                 report,
                 "{shown}:{}:{}: the bytes of the argument do not read back as its text",
                 position.line, position.column
             );
         }
+        changed += usize::from(faulty);
         for diagnostic in &file.diagnostics {
             let level = match diagnostic.severity {
                 Severity::Error => {

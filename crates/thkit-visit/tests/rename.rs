@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, reason = "tests fail loudly")]
 
 use thkit_testkit::TempTree;
-use thkit_visit::{Corpus, rename_survey};
+use thkit_visit::{Corpus, rename_survey, rename_survey_names};
 
 fn project() -> TempTree {
     TempTree::new(
@@ -162,5 +162,70 @@ fn renames_in_unselect() {
             .contains("thconfig:3\n  - unselect m1@b.part.cave\n  + unselect m1@bb.part.cave\n"),
         "{}",
         plan.report()
+    );
+}
+
+/// A data file read under two surveys holds one text for both: the rename renames the survey
+/// under both, and fixes the references to each full name (rule V-18).
+#[test]
+fn renames_under_each_survey_that_reads_the_file() {
+    let tree = TempTree::new(
+        "rename-twice",
+        &[
+            ("thconfig", b"source cave.th\n"),
+            ("x/thconfig", b"source x.th\n"),
+            (
+                "cave.th",
+                b"survey cave\n  survey a\n    input x/x.th\n  endsurvey\n  survey b\n    \
+                  input x/x.th\n  endsurvey\n  equate 2@x.a 1@x.b\nendsurvey\n",
+            ),
+            (
+                "x/x.th",
+                b"survey x\n  centreline\n    1 2 1 1 1\n  endcentreline\nendsurvey\n",
+            ),
+        ],
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let plan = rename_survey(&corpus, "x", "y")
+        .unwrap()
+        .plan(&corpus)
+        .unwrap();
+    assert_eq!(
+        plan.report(),
+        "cave.th:8\n  -   equate 2@x.a 1@x.b\n  +   equate 2@y.a 1@y.b\n\
+         x/x.th:1\n  - survey x\n  + survey y\n"
+    );
+    let (_, names) = rename_survey_names(&corpus, "x", "y").unwrap();
+    assert_eq!(names, ["x", "x.a.cave", "x.b.cave"]);
+}
+
+/// `fix` and the stations of the data lines of a centreline follow the rename (rule V-19).
+#[test]
+fn renames_in_fix_and_in_the_data_of_a_centreline() {
+    let tree = TempTree::new(
+        "rename-fix",
+        &[
+            ("thconfig", b"source cave.th\n"),
+            (
+                "cave.th",
+                b"survey cave\n  input b.th\n  centreline\n    fix 1@b 0 0 0\n    \
+                  1@b 3 1 1 1\n  endcentreline\nendsurvey\n",
+            ),
+            (
+                "b.th",
+                b"survey b\n  centreline\n    1 2 1 1 1\n  endcentreline\nendsurvey\n",
+            ),
+        ],
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let plan = rename_survey(&corpus, "b.cave", "bb")
+        .unwrap()
+        .plan(&corpus)
+        .unwrap();
+    assert_eq!(
+        plan.report(),
+        "b.th:1\n  - survey b\n  + survey bb\n\
+         cave.th:4\n  -     fix 1@b 0 0 0\n  +     fix 1@bb 0 0 0\n\
+         cave.th:5\n  -     1@b 3 1 1 1\n  +     1@bb 3 1 1 1\n"
     );
 }

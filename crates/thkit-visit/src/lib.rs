@@ -50,5 +50,5 @@ pub use corpus::{Corpus, CorpusError, CorpusFile};
 pub use edit::{Batch, ChangedLine, Edit, EditError, Move, Plan, PlannedFile, quote};
 pub use inventory::{Inventory, Object, ObjectKind};
 pub use relocate::{TransformError, move_file};
-pub use rename::rename_survey;
+pub use rename::{rename_survey, rename_survey_names};
 pub use visit::{Context, Visitor, walk_file, walk_files, walk_surveys};

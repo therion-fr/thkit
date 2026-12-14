@@ -33,8 +33,10 @@ Vocabulaire :
 - **V-03** Le trait `Visitor` a une méthode par genre de nœud : entrée et sortie d'un fichier,
   ligne sans commande, commande, entrée et sortie d'un bloc, et `survey` de l'arbre des `survey`.
   Chaque méthode a un corps vide par défaut : un visiteur écrit seulement celles qui le servent.
-- **V-04** Chaque méthode reçoit le contexte du nœud : le fichier, les genres des blocs qui le
-  contiennent (du plus lointain au plus proche) et son contexte de `survey` (V-02).
+- **V-04** Les méthodes d'un nœud (ligne, commande, entrée et sortie d'un bloc) reçoivent son
+  contexte : le fichier, les genres des blocs qui le contiennent (du plus lointain au plus
+  proche) et son contexte de `survey` (V-02). L'entrée et la sortie d'un fichier reçoivent le
+  fichier. La méthode d'un `survey` de l'arbre reçoit le nœud et son nom complet.
 - **V-05** Deux parcours existent :
 
   | Parcours | Ordre |
@@ -125,7 +127,10 @@ Vocabulaire :
 
 - **V-18** Le renommage d'un `survey` prend son nom complet et un nouveau nom. Il est refusé si
   le `survey` n'existe pas, si le nouveau nom n'est pas un identifiant Therion, ou si un `survey`
-  voisin porte déjà ce nom.
+  voisin porte déjà ce nom. Un fichier lu sous plusieurs `survey` donne au `survey` qu'il
+  définit un nom complet par contexte, par exemple une cavité lue seule et dans un réseau. Le
+  renommage corrige les références à chacun de ces noms, et le comparateur renomme chacun d'eux
+  dans la polygonale d'avant.
 - **V-19** Le renommage corrige le nom à la définition, et après `endsurvey` s'il y figure. Il
   corrige chaque référence qui passe par ce `survey` :
 
@@ -153,6 +158,7 @@ Vocabulaire :
   deux copies du dépôt, dans un dossier de travail qu'il crée seul (nom imprévisible, mode 0700).
   Il refuse la comparaison dans ces cas :
 
+  - aucun projet du dépôt n'a ce `thconfig` ;
   - le lot change un fichier hors du dépôt : les copies ne le contiennent pas ;
   - le projet ne lit aucun fichier que le lot change : la comparaison ne prouverait rien ;
   - une sortie du projet est hors du dépôt : Therion l'écrirait hors des copies ;
@@ -160,7 +166,8 @@ Vocabulaire :
   - le projet nomme un fichier du dépôt par un chemin absolu (inclusion, sortie d'un `export`) :
     dans une copie, Therion lirait ou écrirait le fichier du dépôt.
 
-  Dans les copies, un lien absolu qui vise le dépôt vise la copie. Un dossier de travail placé
+  Dans les copies, un lien absolu qui vise le dépôt devient un lien relatif : il vise la copie,
+  sur l'hôte comme dans un conteneur Docker. Un dossier de travail placé
   dans le dépôt n'est pas copié. Le comparateur crée dans
   chaque copie le dossier de chaque sortie déclarée : Therion ne le crée pas. Il écrit dans le
   dossier du `thconfig` une configuration d'enveloppe : elle charge le `thconfig` par `input` et

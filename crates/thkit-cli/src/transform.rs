@@ -58,10 +58,15 @@ pub(crate) fn run(
             let to = absolute(&options.repo.join(to))?;
             (thkit_visit::move_file(&corpus, &from, &to)?, Vec::new())
         }
-        Transform::RenameSurvey { full, new } => (
-            thkit_visit::rename_survey(&corpus, full, new)?,
-            vec![SurveyRename::new(full, new)],
-        ),
+        Transform::RenameSurvey { full, new } => {
+            // The centreline names the survey by each of its full names.
+            let (batch, names) = thkit_visit::rename_survey_names(&corpus, full, new)?;
+            let renames = names
+                .iter()
+                .map(|name| SurveyRename::new(name, new))
+                .collect();
+            (batch, renames)
+        }
     };
     let plan = batch.plan(&corpus)?;
     write!(out, "{}", plan.report())?;

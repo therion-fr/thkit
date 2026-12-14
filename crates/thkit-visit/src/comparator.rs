@@ -9,6 +9,7 @@ use thkit_parser::paths::normalize;
 
 use crate::corpus::Corpus;
 use crate::edit::{Plan, quote, resolves_under};
+use crate::relocate::relative_path;
 use crate::rename::rename_in_path;
 
 /// The configuration that wraps the `thconfig` (rule V-21).
@@ -49,6 +50,9 @@ pub enum CompareError {
     /// An output of the project lies outside the repository: Therion would write it there.
     #[error("the output {0} lies outside the repository: no comparison")]
     Output(String),
+    /// No project of the corpus has this `thconfig`.
+    #[error("{0} is not the thconfig of a project of the repository")]
+    NoProject(String),
     /// The project does not read any file that the batch changes.
     #[error("{0} reads none of the files that the change touches: no comparison")]
     NotCovered(String),
@@ -274,34 +278,14 @@ fn run(
     let local = root.join(folder);
     std::fs::write(local.join(ENVELOPE), envelope)
         .map_err(io(format!("write the envelope of the {side} copy")))?;
-    let arguments = ["--reproducible-output", "--generate-output-crc", ENVELOPE];
+    let arguments = ARGUMENTS;
     let mut command = match therion {
         Therion::Program(program) => {
             let mut command = Command::new(program);
             command.current_dir(&local).args(arguments);
             command
         }
-        Therion::Docker { image } => {
-            if image.starts_with('-') {
-                return Err(CompareError::Image(image.clone()));
-            }
-            let mut command = Command::new("docker");
-            // Therion needs no network.
-            command.args(["run", "--rm", "--network", "none"]);
-            if let Some(user) = owner(root) {
-                command.args(["-u", &user]);
-            }
-            let inside = Path::new("/w").join(folder);
-            command
-                .arg("-v")
-                .arg(format!("{}:/w", root.display()))
-                .arg("-w")
-                .arg(inside)
-                .arg(image)
-                .arg("therion")
-                .args(arguments);
-            command
-        }
+        Therion::Docker { image } => docker_command(image, root, folder, owner(root))?,
     };
     let output = command
         .output()
@@ -370,8 +354,46 @@ fn missing(sorted: &[String], other: &[String]) -> Vec<String> {
     out
 }
 
+/// The arguments of Therion: reproducible outputs, with their CRC, from the envelope.
+const ARGUMENTS: [&str; 3] = ["--reproducible-output", "--generate-output-crc", ENVELOPE];
+
+/// The `docker run` that runs the Therion of `image` in the copy `root`, from its folder
+/// `folder`: the copy is mounted at `/w`, without network, as the owner of the copy.
+fn docker_command(
+    image: &str,
+    root: &Path,
+    folder: &Path,
+    user: Option<String>,
+) -> Result<Command, CompareError> {
+    if image.starts_with('-') {
+        return Err(CompareError::Image(image.to_owned()));
+    }
+    let mut command = Command::new("docker");
+    // Therion needs no network.
+    command.args(["run", "--rm", "--network", "none"]);
+    if let Some(user) = user {
+        command.args(["-u", &user]);
+    }
+    command
+        .arg("-v")
+        .arg(format!("{}:/w", root.display()))
+        .arg("-w")
+        .arg(Path::new("/w").join(folder))
+        .arg(image)
+        .arg("therion")
+        .args(ARGUMENTS);
+    Ok(command)
+}
+
 /// Refuses a comparison that would prove nothing, or let Therion write out of the copies.
 fn check_project(corpus: &Corpus, thconfig: &Path, plan: &Plan) -> Result<(), CompareError> {
+    if !corpus
+        .projects
+        .iter()
+        .any(|project| project.thconfig == thconfig)
+    {
+        return Err(CompareError::NoProject(corpus.shown(thconfig)));
+    }
     let project = corpus
         .projects
         .iter()
@@ -474,8 +496,8 @@ fn copy_tree(
     Ok(())
 }
 
-/// Copies a link. An absolute link into the repository points into the copy instead: a write
-/// in the copy never reaches the repository. A link that leads out of the repository is
+/// Copies a link. An absolute link into the repository becomes a relative link in the copy: a
+/// write in the copy never reaches the repository. A link that leads out of the repository is
 /// refused: Therion could write through it.
 #[cfg(unix)]
 fn copy_link(source: &Path, target: &Path, roots: (&Path, &Path)) -> Result<(), CompareError> {
@@ -491,8 +513,13 @@ fn copy_link(source: &Path, target: &Path, roots: (&Path, &Path)) -> Result<(), 
     if !inside {
         return Err(CompareError::Link(source.display().to_string()));
     }
-    if let Ok(inside) = link.strip_prefix(roots.0) {
-        link = roots.1.join(inside);
+    // Relative, the link resolves the same way on the host and in a Docker container.
+    if link.is_absolute()
+        && let Ok(inside) = link.strip_prefix(roots.0)
+    {
+        let here = target.parent().unwrap_or(roots.1);
+        let relative = relative_path(here, &roots.1.join(inside));
+        link = PathBuf::from(if relative.is_empty() { "." } else { &relative });
     }
     std::os::unix::fs::symlink(link, target).map_err(io(format!("link {}", target.display())))
 }
@@ -530,7 +557,49 @@ fn list_crcs(
 
 #[cfg(test)]
 mod tests {
-    use super::{SurveyRename, missing, rename_shot};
+    use std::path::Path;
+
+    use super::{CompareError, SurveyRename, docker_command, missing, rename_shot};
+
+    #[test]
+    fn runs_docker_without_network_as_the_owner() {
+        let command = docker_command(
+            "thkit:local",
+            Path::new("/tmp/w/after"),
+            Path::new("cave"),
+            Some("1000:1000".to_owned()),
+        )
+        .unwrap();
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(command.get_program(), "docker");
+        assert_eq!(
+            args,
+            [
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "-u",
+                "1000:1000",
+                "-v",
+                "/tmp/w/after:/w",
+                "-w",
+                "/w/cave",
+                "thkit:local",
+                "therion",
+                "--reproducible-output",
+                "--generate-output-crc",
+                "thkit-compare.thconfig",
+            ]
+        );
+        assert!(matches!(
+            docker_command("-v/:/x", Path::new("/w"), Path::new(""), None),
+            Err(CompareError::Image(_))
+        ));
+    }
 
     #[test]
     fn renames_the_stations_of_a_shot() {
