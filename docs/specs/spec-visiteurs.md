@@ -71,7 +71,9 @@ Vocabulaire :
 - **V-11** Un lot refuse aussi un déplacement vers un chemin qui existe déjà, deux déplacements
   vers le même chemin, et un déplacement d'un fichier hors du corpus. Il refuse de changer un
   fichier hors de la racine du dépôt, même inclus par un projet du dépôt (`input ../commun/x`).
-  Ce refus vaut pour l'écriture réelle, le mode à blanc et le comparateur.
+  Le contrôle résout les liens symboliques : un dossier lié hors du dépôt est hors du dépôt. Il
+  refuse aussi de changer un fichier qui est un lien symbolique. Ces refus valent pour l'écriture
+  réelle, le mode à blanc et le comparateur.
 
 ## Mode à blanc
 
@@ -81,7 +83,8 @@ Vocabulaire :
 - **V-13** L'écriture d'un lot écrit d'abord chaque fichier modifié ou déplacé dans un fichier
   temporaire voisin. Si une de ces écritures échoue, elle retire les fichiers temporaires : aucun
   fichier du corpus ne change. Sinon, chaque fichier temporaire remplace son fichier, puis
-  l'écriture retire l'ancien chemin de chaque fichier déplacé. Si cette deuxième phase échoue,
+  l'écriture retire l'ancien chemin de chaque fichier déplacé. Le nouveau fichier garde les droits
+  du fichier qu'il remplace. Si cette deuxième phase échoue,
   l'écriture retire les fichiers temporaires restants, et l'erreur liste les fichiers déjà
   changés. Elle peut écrire sous une autre
   racine que celle du corpus : le comparateur s'en sert.
@@ -95,7 +98,9 @@ Vocabulaire :
   |---|---|
   | `input`, `source`, `import` | le dossier où le parseur a trouvé le fichier (S-07 à S-10) |
   | `-sketch`, image de fond de XTherion, `bitmap`, `map-image` | dossier du fichier qui le contient |
-  | `export … -o` | dossier du `thconfig` (S-14) |
+
+  Les chemins de sortie (`export … -o`) ne changent jamais : ils sont dans un fichier de
+  configuration, et un fichier de configuration ne se déplace pas (V-17).
 
 - **V-15** Le nouveau chemin est relatif au même dossier de résolution, avec des `/`. S'il
   omettait le suffixe que Therion ajoute (`.th`, `.th2`), il l'omet encore quand `vers` finit par
@@ -104,6 +109,7 @@ Vocabulaire :
   changent pour viser les mêmes fichiers depuis le nouveau dossier.
 - **V-17** Le déplacement est refusé dans ces cas :
 
+  - le fichier est un fichier de configuration ;
   - le nouveau chemin est hors du dépôt ;
   - un chemin à corriger ne peut pas s'écrire à sa place (argument coupé par une jonction de
     lignes) ;

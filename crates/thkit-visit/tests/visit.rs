@@ -58,7 +58,7 @@ fn lists_every_object_with_its_full_name() {
             "survey other other.th:1:8",
         ]
     );
-    // Each file has one tree, even when two projects read it.
+    // Each file appears once, even when two projects read it.
     let mut paths: Vec<String> = corpus
         .files
         .iter()

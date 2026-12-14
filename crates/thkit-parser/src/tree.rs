@@ -13,7 +13,7 @@ use encoding_rs::Encoding;
 use crate::lines::{RawLine, logical_lines};
 use crate::text::{
     CommandParts, ascii_class, command_parts, decode_line, encoding_from_therion_name, split_args,
-    token_ranges,
+    therion_encoding_name, token_ranges,
 };
 use crate::typed::{TypedOption, type_command, type_options, xtherion_image};
 
@@ -48,6 +48,9 @@ pub struct Line {
     pub text: String,
     /// The encoding of the line: a new text for it is written in this encoding.
     pub encoding: &'static Encoding,
+    /// The Therion name of this encoding (`utf-8`, `iso8859-1`…): `ascii` and `iso8859-1` share
+    /// the windows-1252 decoder, but hold fewer characters.
+    pub encoding_name: &'static str,
 }
 
 /// Kind of a line without a command.
@@ -430,6 +433,7 @@ pub fn parse(path: &Path, bytes: Vec<u8>, kind: FileKind) -> SourceFile {
     let mut builder = Builder {
         kind,
         encoding: encoding_rs::UTF_8,
+        encoding_name: "utf-8",
         root: Vec::new(),
         open: Vec::new(),
         diagnostics: Vec::new(),
@@ -451,6 +455,7 @@ pub fn parse(path: &Path, bytes: Vec<u8>, kind: FileKind) -> SourceFile {
 struct Builder {
     kind: FileKind,
     encoding: &'static Encoding,
+    encoding_name: &'static str,
     root: Vec<Node>,
     open: Vec<Block>,
     diagnostics: Vec<ParseDiagnostic>,
@@ -571,6 +576,7 @@ impl Builder {
             last: raw.last,
             text: decoded.text.clone(),
             encoding: self.encoding,
+            encoding_name: self.encoding_name,
         };
         if raw.dropped {
             self.push_text(line, LineKind::Dropped);
@@ -801,11 +807,16 @@ impl Builder {
             self.diagnostic(Severity::Warning, command.position, message);
             return;
         };
-        if let Some(encoding) = encoding_from_therion_name(&name.text) {
+        if let (Some(encoding), Some(therion)) = (
+            encoding_from_therion_name(&name.text),
+            therion_encoding_name(&name.text),
+        ) {
             self.encoding = encoding;
+            self.encoding_name = therion;
         } else {
             // Therion goes back to UTF-8 (`thinput.cxx`, rule S-05).
             self.encoding = encoding_rs::UTF_8;
+            self.encoding_name = "utf-8";
             let message = format!("unknown encoding `{}`", name.text);
             self.diagnostic(Severity::Warning, name.position, message);
         }

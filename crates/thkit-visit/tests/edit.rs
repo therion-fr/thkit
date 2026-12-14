@@ -74,6 +74,34 @@ fn refuses_what_cannot_be_written() {
         batch.plan(&corpus),
         Err(EditError::Encoding { .. })
     ));
+    // windows-1252 decodes `iso8859-1`, but `€` is not a character of ISO-8859-1.
+    let mut batch = Batch::default();
+    batch
+        .replace_arg(&cave, &title_arg(&corpus), "Grotte à 5 €")
+        .unwrap();
+    assert_eq!(
+        batch.plan(&corpus).unwrap_err().to_string(),
+        "cave.th:2:20: the encoding iso8859-1 cannot write `\"Grotte à 5 €\"`"
+    );
+    let mut batch = Batch::default();
+    batch
+        .replace_arg(&cave, &title_arg(&corpus), "Grotte à")
+        .unwrap();
+    assert!(batch.plan(&corpus).is_ok());
+    // `ascii` holds no accent.
+    tree.write(
+        "cave.th",
+        b"encoding ascii\nsurvey cave -title \"Grotte\"\n  input part.th\nendsurvey\n",
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let mut batch = Batch::default();
+    batch
+        .replace_arg(&cave, &title_arg(&corpus), "Grotte à")
+        .unwrap();
+    assert_eq!(
+        batch.plan(&corpus).unwrap_err().to_string(),
+        "cave.th:2:20: the encoding ascii cannot write `\"Grotte à\"`"
+    );
 
     let mut batch = Batch::default();
     batch.move_file(&corpus.root.join("part.th"), &corpus.root.join("cave.th"));
@@ -105,4 +133,64 @@ fn never_writes_through_a_link_at_the_temporary_path() {
     assert!(error.to_string().contains("part.th.thkit-tmp"), "{error}");
     assert_eq!(tree.read("victim.txt"), "keep me\n");
     assert_eq!(tree.read("part.th"), "survey part\nendsurvey\n");
+}
+
+/// The new file keeps the permissions of the file that it replaces.
+#[cfg(unix)]
+#[test]
+fn keeps_the_permissions_of_a_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tree = project();
+    let part = tree.path("part.th");
+    std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let mut batch = Batch::default();
+    batch.insert(&corpus.root.join("part.th"), 0, "# note\n");
+    batch.plan(&corpus).unwrap().write().unwrap();
+    assert_eq!(tree.read("part.th"), "# note\nsurvey part\nendsurvey\n");
+    let mode = std::fs::metadata(&part).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
+
+/// A folder of the repository that links outside it, and a file that is a link: thkit changes
+/// neither.
+#[cfg(unix)]
+#[test]
+fn refuses_to_change_through_a_link() {
+    let outer = TempTree::new(
+        "edit-links",
+        &[
+            ("repo/thconfig", b"source cave.th\n"),
+            (
+                "repo/cave.th",
+                b"survey cave\n  input shared/x.th\n  input alias.th\nendsurvey\n",
+            ),
+            ("repo/real.th", b"survey real\nendsurvey\n"),
+            ("outside/x.th", b"survey x\nendsurvey\n"),
+        ],
+    );
+    std::os::unix::fs::symlink(outer.path("outside"), outer.path("repo/shared")).unwrap();
+    std::os::unix::fs::symlink("real.th", outer.path("repo/alias.th")).unwrap();
+    let corpus = Corpus::from_repository(&outer.path("repo"), &[]).unwrap();
+    let mut batch = Batch::default();
+    batch.insert(&corpus.root.join("shared/x.th"), 0, "# note\n");
+    assert_eq!(
+        batch.plan(&corpus).unwrap_err().to_string(),
+        "shared/x.th lies outside the repository: thkit does not change it"
+    );
+    let mut batch = Batch::default();
+    batch.insert(&corpus.root.join("alias.th"), 0, "# note\n");
+    assert_eq!(
+        batch.plan(&corpus).unwrap_err().to_string(),
+        "alias.th is a symbolic link: thkit does not change it"
+    );
+    // A move into the linked folder leaves the repository too.
+    let mut batch = Batch::default();
+    batch.move_file(
+        &corpus.root.join("cave.th"),
+        &corpus.root.join("shared/cave.th"),
+    );
+    let error = batch.plan(&corpus).unwrap_err();
+    assert!(matches!(error, EditError::Outside(_)), "{error}");
+    assert_eq!(outer.read("outside/x.th"), "survey x\nendsurvey\n");
 }

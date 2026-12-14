@@ -160,3 +160,33 @@ fn refuses_a_move_that_would_shadow_another_inclusion() {
         )
     );
 }
+
+/// `source` of the `thconfig` names the moved file; the moved file holds a `bitmap` of a surface
+/// and a `map-image` of a layout: each path follows.
+#[test]
+fn fixes_source_bitmap_and_map_image() {
+    let tree = TempTree::new(
+        "relocate-paths",
+        &[
+            ("thconfig", b"source cave.th\n"),
+            (
+                "cave.th",
+                b"survey cave\n  surface\n    bitmap img/s.jpg [0 0 0 0 1 1 1 1]\n  \
+                  endsurface\nendsurvey\nlayout l\n  map-image 0 0 nw img/m.png\nendlayout\n",
+            ),
+        ],
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let plan = move_file(&corpus, "cave.th".as_ref(), "data/cave.th".as_ref())
+        .unwrap()
+        .plan(&corpus)
+        .unwrap();
+    assert_eq!(
+        plan.report(),
+        "move cave.th -> data/cave.th\n\
+         cave.th:3\n  -     bitmap img/s.jpg [0 0 0 0 1 1 1 1]\n  \
+         +     bitmap ../img/s.jpg [0 0 0 0 1 1 1 1]\n\
+         cave.th:7\n  -   map-image 0 0 nw img/m.png\n  +   map-image 0 0 nw ../img/m.png\n\
+         thconfig:1\n  - source cave.th\n  + source data/cave.th\n"
+    );
+}

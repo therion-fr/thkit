@@ -100,6 +100,26 @@ const THERION_ENCODINGS: [(&str, &Encoding); 10] = [
     ("utf-8", encoding_rs::UTF_8),
 ];
 
+/// The Therion name of an encoding, as Therion lists it (`iso8859-1`), in any case.
+#[must_use]
+pub fn therion_encoding_name(name: &str) -> Option<&'static str> {
+    THERION_ENCODINGS
+        .iter()
+        .find(|(therion, _)| therion.eq_ignore_ascii_case(name))
+        .map(|&(therion, _)| therion)
+}
+
+/// `true` if Therion writes `text` in the encoding of this Therion name. `ascii` and `iso8859-1`
+/// decode as windows-1252, a superset: they hold fewer characters than it.
+#[must_use]
+pub fn therion_writes(name: &str, text: &str) -> bool {
+    match name {
+        "ascii" => text.is_ascii(),
+        "iso8859-1" => text.chars().all(|character| u32::from(character) <= 0xFF),
+        _ => true,
+    }
+}
+
 /// The encoding that a Therion encoding name designates, in any case (`UTF-8`, `iso8859-2`…).
 #[must_use]
 pub fn encoding_from_therion_name(name: &str) -> Option<&'static Encoding> {

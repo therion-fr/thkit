@@ -22,7 +22,8 @@ pub(crate) struct Options {
     /// centreline changes.
     #[arg(long, value_name = "THCONFIG")]
     pub(crate) compare: Option<PathBuf>,
-    /// The Therion program of the comparison.
+    /// The Therion program of the comparison: a name found in `PATH`, or a path relative to the
+    /// current folder.
     #[arg(long, default_value = "therion", conflicts_with = "docker_image")]
     pub(crate) therion: PathBuf,
     /// Run the Therion of this Docker image for the comparison.
@@ -69,6 +70,10 @@ pub(crate) fn run(
             Some(image) => Therion::Docker {
                 image: image.clone(),
             },
+            // Therion runs in a copy: a path relative to the current folder must not move there.
+            None if options.therion.components().count() > 1 => {
+                Therion::Program(absolute(&options.therion)?)
+            }
             None => Therion::Program(options.therion.clone()),
         };
         let thconfig = absolute(&options.repo.join(thconfig))?;

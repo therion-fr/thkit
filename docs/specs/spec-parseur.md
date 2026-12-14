@@ -126,7 +126,9 @@ Vocabulaire :
   décodés de la ligne physique, à partir de 1.
   Chaque commande et chaque argument connaissent aussi leurs octets dans le fichier, guillemets
   ou crochets compris, sauf quand une jonction de lignes les coupe. Ces octets, décodés avec
-  l'encodage de leur ligne, redonnent l'argument. Chaque ligne connaît son encodage.
+  l'encodage de leur ligne, redonnent l'argument. Chaque ligne connaît son encodage et le nom
+  Therion de cet encodage : `ascii` et `iso8859-1` se décodent comme windows-1252, mais ne
+  contiennent pas tous ses caractères.
 - **P-18** Un diagnostic porte un niveau (erreur ou avertissement), un fichier, une ligne, une
   colonne et un message en anglais. Une erreur signale une structure que Therion refuse (bloc non
   fermé, fermeture sans ouverture). Un avertissement signale une valeur douteuse (encodage

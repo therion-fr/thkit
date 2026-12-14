@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use encoding_rs::{Encoding, UTF_8};
+use thkit_parser::text::therion_writes;
 use thkit_parser::tree::{Arg, Node, SourceFile};
 
 use crate::corpus::{Corpus, CorpusError};
@@ -82,6 +83,9 @@ pub enum EditError {
     /// A file to change lies outside the root of the corpus (rule V-11).
     #[error("{0} lies outside the repository: thkit does not change it")]
     Outside(String),
+    /// A file to change is a symbolic link: replacing it would cut the link (rule V-11).
+    #[error("{0} is a symbolic link: thkit does not change it")]
+    Link(String),
     /// The new text holds U+FFFD: it comes from bytes that the encoding of the line cannot read,
     /// and writing it would lose them (rule V-07).
     #[error(
@@ -211,7 +215,7 @@ impl Batch {
                         end: edit.span.end,
                     });
                 }
-                let encoding = encoding_at(&encodings, edit.span.start);
+                let (encoding, name) = encoding_at(&encodings, edit.span.start);
                 if edit.text.contains(char::REPLACEMENT_CHARACTER) {
                     return Err(EditError::Unreadable {
                         place: place(&shown, &file.bytes, edit.span.start, encoding),
@@ -219,10 +223,10 @@ impl Batch {
                     });
                 }
                 let (bytes, _, unmappable) = encoding.encode(&edit.text);
-                if unmappable {
+                if unmappable || !therion_writes(name, &edit.text) {
                     return Err(EditError::Encoding {
                         place: place(&shown, &file.bytes, edit.span.start, encoding),
-                        encoding: encoding.name(),
+                        encoding: name,
                         text: edit.text.clone(),
                     });
                 }
@@ -240,8 +244,11 @@ impl Batch {
                 .cloned()
                 .unwrap_or_else(|| path.to_path_buf());
             if bytes != file.bytes || to != path {
-                if !path.starts_with(&corpus.root) || !to.starts_with(&corpus.root) {
+                if !resolves_under(&corpus.root, path) || !resolves_under(&corpus.root, &to) {
                     return Err(EditError::Outside(shown));
+                }
+                if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                    return Err(EditError::Link(shown));
                 }
                 files.push(PlannedFile {
                     from: path.to_path_buf(),
@@ -415,7 +422,15 @@ impl Plan {
                     (std::io::Error::new(error.kind(), message), false)
                 })
                 .and_then(|mut out| {
-                    std::io::Write::write_all(&mut out, &file.bytes).map_err(|error| (error, true))
+                    let fill = |out: &mut std::fs::File| -> std::io::Result<()> {
+                        std::io::Write::write_all(out, &file.bytes)?;
+                        // The new file keeps the permissions of the file that it replaces.
+                        match std::fs::metadata(place(&file.from)) {
+                            Ok(meta) => out.set_permissions(meta.permissions()),
+                            Err(_) => Ok(()),
+                        }
+                    };
+                    fill(&mut out).map_err(|error| (error, true))
                 });
             if let Err((error, created)) = result {
                 if created {
@@ -456,19 +471,49 @@ struct Resolved {
 }
 
 /// The span and the encoding of every line of a file, in the order of the file.
-fn line_encodings(file: &SourceFile) -> Vec<(Range<usize>, &'static Encoding)> {
-    fn collect(nodes: &[Node], out: &mut Vec<(Range<usize>, &'static Encoding)>) {
+/// `true` if `path` stays under `root` once the links of both are resolved. The part of `path`
+/// that does not exist yet adds names, without links: it stays where its parent is.
+fn resolves_under(root: &Path, path: &Path) -> bool {
+    if !path.starts_with(root) {
+        return false;
+    }
+    let Ok(root) = root.canonicalize() else {
+        return false;
+    };
+    for ancestor in path.ancestors() {
+        if let Ok(resolved) = ancestor.canonicalize() {
+            let rest = path.strip_prefix(ancestor).unwrap_or(Path::new(""));
+            return resolved.join(rest).starts_with(&root);
+        }
+    }
+    false
+}
+
+/// The encoding of a line: its decoder and its Therion name.
+struct LineEncoding {
+    span: Range<usize>,
+    encoding: &'static Encoding,
+    name: &'static str,
+}
+
+fn line_encodings(file: &SourceFile) -> Vec<LineEncoding> {
+    fn push(line: &thkit_parser::tree::Line, out: &mut Vec<LineEncoding>) {
+        out.push(LineEncoding {
+            span: line.span.clone(),
+            encoding: line.encoding,
+            name: line.encoding_name,
+        });
+    }
+    fn collect(nodes: &[Node], out: &mut Vec<LineEncoding>) {
         for node in nodes {
             match node {
-                Node::Line(line) => out.push((line.line.span.clone(), line.line.encoding)),
-                Node::Command(command) => {
-                    out.push((command.line.span.clone(), command.line.encoding));
-                }
+                Node::Line(line) => push(&line.line, out),
+                Node::Command(command) => push(&command.line, out),
                 Node::Block(block) => {
-                    out.push((block.open.line.span.clone(), block.open.line.encoding));
+                    push(&block.open.line, out);
                     collect(&block.nodes, out);
                     if let Some(close) = &block.close {
-                        out.push((close.line.span.clone(), close.line.encoding));
+                        push(&close.line, out);
                     }
                 }
             }
@@ -479,14 +524,15 @@ fn line_encodings(file: &SourceFile) -> Vec<(Range<usize>, &'static Encoding)> {
     out
 }
 
-/// The encoding of the line that holds `offset`; the lines are in the order of the file.
-fn encoding_at(lines: &[(Range<usize>, &'static Encoding)], offset: usize) -> &'static Encoding {
-    let index = lines.partition_point(|(span, _)| span.end <= offset);
+/// The encoding of the line that holds `offset`, and its Therion name; the lines are in the
+/// order of the file.
+fn encoding_at(lines: &[LineEncoding], offset: usize) -> (&'static Encoding, &'static str) {
+    let index = lines.partition_point(|line| line.span.end <= offset);
     lines
         .get(index)
-        .filter(|(span, _)| span.contains(&offset))
+        .filter(|line| line.span.contains(&offset))
         .or_else(|| lines.last())
-        .map_or(UTF_8, |(_, encoding)| *encoding)
+        .map_or((UTF_8, "utf-8"), |line| (line.encoding, line.name))
 }
 
 /// `line:column` of a byte, the column in characters of its encoding.

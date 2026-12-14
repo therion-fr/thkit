@@ -1,6 +1,6 @@
 //! Visitors of the Therion tree (`docs/specs/spec-visiteurs.md`).
 //!
-//! - [`corpus`]: projects loaded together, one tree per file.
+//! - [`corpus`]: projects loaded together, with their inclusions; each file is parsed on demand.
 //! - [`visit`]: the [`Visitor`] trait and the traversals, file by file or by survey tree.
 //! - [`inventory`]: the inventory of surveys, scraps and maps.
 //! - [`check`]: inclusions not found and orphan files.

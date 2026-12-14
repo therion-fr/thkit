@@ -14,7 +14,9 @@ Each command takes `--repo path` to read another repository. The paths that `mov
 excludes are left out, as for `thkit status`.
 
 The commands never change a file outside this repository, even a file that a project of the
-repository includes (`input ../shared/x`): they fail and write nothing.
+repository includes (`input ../shared/x`) or a file in a folder that links outside it. They
+never change a file that is a symbolic link. In these cases they fail and write nothing. A file
+that they rewrite keeps its permissions.
 
 ## `thkit inspect`
 

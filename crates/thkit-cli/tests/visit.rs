@@ -203,6 +203,32 @@ fn compare_writes_only_if_the_centreline_stays() {
     }
 }
 
+/// A relative `--therion` names a program from the current folder, not from the copy.
+#[cfg(unix)]
+#[test]
+fn a_relative_therion_is_found_from_the_current_folder() {
+    let tree = repository();
+    let tools = TempTree::new("cli-fake-therion", &[]);
+    fake_therion(&tools, Fake::Same);
+    let repo = tree.root().display().to_string();
+    let (ok, text) = thkit(
+        &tools,
+        &[
+            "move",
+            "data/a.th",
+            "b.th",
+            "--repo",
+            &repo,
+            "--compare",
+            "thconfig",
+            "--therion",
+            "./therion",
+        ],
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("identical: 1 shots\n"), "{text}");
+}
+
 #[cfg(unix)]
 #[test]
 fn nothing_is_written_outside_the_repository() {

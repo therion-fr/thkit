@@ -156,7 +156,7 @@ pub fn compare(
         if side.exists() {
             std::fs::remove_dir_all(side).map_err(io(format!("remove {}", side.display())))?;
         }
-        copy_tree(&corpus.root, side)?;
+        copy_tree(&corpus.root, side, (&corpus.root, side))?;
     }
     plan.write_under(&after)
         .map_err(io(format!("write the batch in {}", after.display())))?;
@@ -344,7 +344,8 @@ fn missing(sorted: &[String], other: &[String]) -> Vec<String> {
     out
 }
 
-fn copy_tree(from: &Path, to: &Path) -> Result<(), CompareError> {
+/// Copies `from` to `to`; `roots` are the root of the repository and the root of the copy.
+fn copy_tree(from: &Path, to: &Path, roots: (&Path, &Path)) -> Result<(), CompareError> {
     std::fs::create_dir_all(to).map_err(io(format!("create {}", to.display())))?;
     let entries = std::fs::read_dir(from).map_err(io(format!("list {}", from.display())))?;
     for entry in entries {
@@ -359,9 +360,9 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), CompareError> {
             .file_type()
             .map_err(io(format!("read {}", source.display())))?;
         if kind.is_dir() {
-            copy_tree(&source, &target)?;
+            copy_tree(&source, &target, roots)?;
         } else if kind.is_symlink() {
-            copy_link(&source, &target)?;
+            copy_link(&source, &target, roots)?;
         } else {
             std::fs::copy(&source, &target).map_err(io(format!("copy {}", source.display())))?;
         }
@@ -369,14 +370,19 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), CompareError> {
     Ok(())
 }
 
+/// Copies a link. An absolute link into the repository points into the copy instead: a write
+/// in the copy never reaches the repository.
 #[cfg(unix)]
-fn copy_link(source: &Path, target: &Path) -> Result<(), CompareError> {
-    let link = std::fs::read_link(source).map_err(io(format!("read {}", source.display())))?;
+fn copy_link(source: &Path, target: &Path, roots: (&Path, &Path)) -> Result<(), CompareError> {
+    let mut link = std::fs::read_link(source).map_err(io(format!("read {}", source.display())))?;
+    if let Ok(inside) = link.strip_prefix(roots.0) {
+        link = roots.1.join(inside);
+    }
     std::os::unix::fs::symlink(link, target).map_err(io(format!("link {}", target.display())))
 }
 
 #[cfg(not(unix))]
-fn copy_link(source: &Path, target: &Path) -> Result<(), CompareError> {
+fn copy_link(source: &Path, target: &Path, _roots: (&Path, &Path)) -> Result<(), CompareError> {
     std::fs::copy(source, target)
         .map(|_| ())
         .map_err(io(format!("copy {}", source.display())))
