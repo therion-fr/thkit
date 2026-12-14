@@ -1,0 +1,68 @@
+# thkit common commands: `just` (list), `just check` (everything the CI checks).
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# List the recipes.
+default:
+    @just --list --unsorted
+
+# Every CI check (format, clippy, hygiene, Markdown width, docs, tests).
+check: fmt-check clippy hygiene md-width docs test
+
+# Format the code.
+fmt:
+    cargo fmt --all
+
+# Check formatting without changing files.
+fmt-check:
+    cargo fmt --all --check
+
+# Clippy lints for the workspace (warnings are errors).
+clippy:
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+# Dependency licences and security, unused dependencies, spelling.
+hygiene:
+    cargo deny --locked check
+    cargo machete
+    typos
+
+# The prose of the Markdown files is cut at 100 columns (CONTRIBUTING.md).
+md-width:
+    tools/md-width.py --self-test
+    tools/md-width.py
+
+# Tests (nextest) and doctests.
+test *args:
+    cargo nextest run --workspace --all-features --locked --no-tests=pass {{args}}
+    cargo test --doc --workspace --all-features --locked
+
+# Code coverage; `just cov --open` opens the HTML report.
+cov *args:
+    cargo llvm-cov clean --workspace
+    cargo llvm-cov nextest --workspace --all-features --no-tests=pass --html {{args}}
+
+# Build the mdBook and the rustdoc (no warnings allowed).
+docs:
+    mdbook build docs/book 2>&1 | tee mdbook.log
+    ! grep -E 'WARN|ERROR' mdbook.log
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+
+# Serve the mdBook locally with live reload (http://localhost:3000).
+book:
+    mdbook serve docs/book --open
+
+# Build the Docker image (Therion and thkit) and check it: `just image` tags it thkit:local.
+image tag="thkit:local":
+    cargo xtask therion-version
+    docker build -t {{tag}} .
+    tools/image-check.sh {{tag}}
+
+# Install the development tools used by the recipes.
+tools:
+    cargo install --locked cargo-deny cargo-machete typos-cli cargo-nextest cargo-llvm-cov mdbook git-cliff
+
+# Enable the versioned pre-commit hook (.githooks/).
+hooks:
+    git config core.hooksPath .githooks
+    @echo "pre-commit hook enabled."

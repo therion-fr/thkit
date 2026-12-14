@@ -1,0 +1,10 @@
+# cargo-nextest configuration.
+
+[profile.ci]
+# In CI: run every test even after a failure, and write a JUnit report
+# (target/nextest/ci/junit.xml). The CI does not publish it as an artifact yet.
+fail-fast = false
+retries = 0
+
+[profile.ci.junit]
+path = "junit.xml"

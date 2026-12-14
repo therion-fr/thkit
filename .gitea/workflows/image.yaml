@@ -1,0 +1,101 @@
+# Docker image archive.cds74.org/cds74/thkit (Dockerfile, docs/book/src/developpeur/ci.md).
+#
+# - Pull request that touches the image or the code of thkit: build and check, no push.
+# - Push to main: build, check, push as :<sha> and :main, then a trial job in the image.
+# - Version tag vX.Y.Z: the same, pushed as :<sha>, :X.Y.Z and :latest; the tag must be
+#   v + the version that `thkit -V` prints.
+#
+# The jobs drive the Docker daemon of the runner host: the image and its layers stay in its cache
+# from one run to the next. Secrets of the repository, set by forge.yml of CDS74/cds74-ansible:
+# REGISTRY_USER and REGISTRY_TOKEN (an account that writes to the registry of the organisation).
+name: Image
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/**
+      - crates/**
+      - tools/image-check.sh
+      - .gitea/workflows/image.yaml
+
+env:
+  REGISTRY: archive.cds74.org
+  IMAGE: archive.cds74.org/cds74/thkit
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: docker build -t "$IMAGE:$GITHUB_SHA" .
+      # Therion, thkit, Node.js and git answer; Therion compiles a sample of its sources to PDF.
+      - name: Check
+        run: tools/image-check.sh "$IMAGE:$GITHUB_SHA"
+      - name: Version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          printed="$(docker run --rm "$IMAGE:$GITHUB_SHA" thkit -V)"
+          if [ "$printed" != "thkit ${GITHUB_REF_NAME#v}" ]; then
+            echo "error: the tag $GITHUB_REF_NAME does not match '$printed'" >&2
+            exit 1
+          fi
+      - name: Log in to the registry
+        if: github.event_name == 'push'
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+      - name: Push
+        if: github.event_name == 'push'
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) tags="${GITHUB_REF_NAME#v} latest" ;;
+            *) tags=main ;;
+          esac
+          docker push "$IMAGE:$GITHUB_SHA"
+          for tag in $tags; do
+            docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+      - name: Log out of the registry
+        if: always() && github.event_name == 'push'
+        run: docker logout "$REGISTRY"
+
+  # A job of a survey repository, as the user guide shows it (docs/book/src/user/ci.md): the image
+  # read with the credentials of the registry, actions/checkout run by the Node.js of the image,
+  # then a public sample of Therion compiled into PDF.
+  trial:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    container:
+      image: archive.cds74.org/cds74/thkit:${{ github.sha }}
+      credentials:
+        username: ${{ secrets.REGISTRY_USER }}
+        password: ${{ secrets.REGISTRY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Checkout
+        run: test -f Dockerfile && git log -1 --oneline
+      - name: Tools of the image
+        run: |
+          therion --version
+          thkit --version
+      - name: Therion sample into PDF
+        run: |
+          version="$(sed -n 's/^ARG THERION_VERSION=//p' Dockerfile | head -1)"
+          git clone --quiet --depth 1 --filter=blob:none --sparse --branch "v$version" \
+            https://github.com/therion/therion.git /tmp/therion
+          git -C /tmp/therion sparse-checkout set samples/basics
+          cd /tmp/therion/samples/basics
+          therion thconfig > /dev/null || { cat therion.log; exit 1; }
+          ls -l rabbit-plan.pdf rabbit-xelev.pdf
+          head -c 5 rabbit-plan.pdf | grep -q '%PDF-'

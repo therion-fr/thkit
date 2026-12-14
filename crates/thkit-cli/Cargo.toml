@@ -1,0 +1,27 @@
+[package]
+name = "thkit-cli"
+description = "Command-line tool of thkit: Therion outputs of a survey repository, published on ngkarst"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+categories.workspace = true
+keywords.workspace = true
+
+[[bin]]
+name = "thkit"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+# The test `long_version_names_therion` reads the Therion version of the parser.
+thkit-parser.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    ":timezone(Europe/Paris)",
+    "schedule:weekly"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "prConcurrentLimit": 5,
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "description": "Minor and patch Cargo dependencies: a single PR",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "Cargo dependencies (minor)"
+    },
+    {
+      "description": "CI tools (versions pinned in .gitea/workflows/ci.yaml): a single PR",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "crate"
+      ],
+      "groupName": "CI tools"
+    },
+    {
+      "description": "Rust toolchain: rust-toolchain.toml, CI image and Dockerfile together",
+      "matchDepNames": [
+        "rust",
+        "rust-lang/rust"
+      ],
+      "groupName": "Rust toolchain"
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Versions annotated with \"# renovate:\" in the Gitea workflows",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.gitea/workflows/[^/]+\\.yaml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\w+_VERSION: \"?(?<currentValue>[^\"\\s]+)\"?"
+      ]
+    },
+    {
+      "description": "Pinned channel in rust-toolchain.toml",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^rust-toolchain\\.toml$/"
+      ],
+      "matchStrings": [
+        "channel = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "rust-lang/rust",
+      "datasourceTemplate": "github-releases"
+    }
+  ]
+}

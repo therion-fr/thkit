@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# thkit pre-commit hook (enable with `just hooks`).
+# Quick checks before each commit; occasional bypass: `git commit --no-verify`.
+set -euo pipefail
+
+# 1. Formatting, spelling, clippy (incremental, hence fast).
+cargo fmt --all --check || { echo "pre-commit: run \`just fmt\`." >&2; exit 1; }
+if command -v typos >/dev/null; then typos; fi
+cargo clippy --workspace --all-targets --all-features --locked --quiet -- -D warnings
+
+# 2. The prose of the staged Markdown files is cut at 100 columns.
+mapfile -t markdown < <(git diff --cached --name-only --diff-filter=ACM -- '*.md' ':!CHANGELOG.md')
+if [ "${#markdown[@]}" -gt 0 ]; then
+    tools/md-width.py "${markdown[@]}" || { echo "pre-commit: cut the lines above at 100 columns." >&2; exit 1; }
+fi

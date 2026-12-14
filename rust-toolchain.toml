@@ -1,0 +1,7 @@
+# Pinned toolchain: same compiler locally, in CI and in the Docker image.
+# Updated through a dedicated PR, along with `rust-version` in Cargo.toml if needed and the Rust
+# image of the build stage of the Dockerfile. The CI installs this toolchain with rustup.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

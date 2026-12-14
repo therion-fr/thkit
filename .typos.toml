@@ -1,0 +1,10 @@
+# Spell checking (typos). Code, comments and command-line messages are in English and
+# are checked. Markdown is excluded: most of it is French prose (specifications, plan,
+# developer guide).
+[files]
+extend-exclude = [
+    "LICENSE",
+    "Cargo.lock",
+    "*.md",
+    ".gitea/ISSUE_TEMPLATE/**",
+]

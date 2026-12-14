@@ -1,0 +1,9 @@
+# Tests may panic: that is how they fail.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+
+# Domain proper nouns that are not code identifiers (`doc_markdown` lint);
+# ".." keeps the default list.
+doc-valid-idents = ["Therion", "MetaPost", "ngkarst", "Gitea", ".."]

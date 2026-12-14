@@ -1,0 +1,132 @@
+# thkit continuous integration: the checks of `just check`, on each push to main and on each pull
+# request. Every job runs on the runner of archive.cds74.org (label ubuntu-latest, image
+# gitea/runner-images:ubuntu-latest, docs/book/src/developpeur/ci.md). The image has no Rust:
+# each job installs the toolchain of rust-toolchain.toml with rustup, and the tools with
+# cargo-binstall (prebuilt binaries), both cached. The Docker image is built by image.yaml.
+#
+# The protection of main requires the three jobs: lint, hygiene and test.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUSTFLAGS: "-D warnings"
+  # Versions of the tools installed by cargo-binstall.
+  # renovate: datasource=crate depName=cargo-deny
+  CARGO_DENY_VERSION: "0.21.0"
+  # renovate: datasource=crate depName=cargo-machete
+  CARGO_MACHETE_VERSION: "0.10.1"
+  # renovate: datasource=crate depName=typos-cli
+  TYPOS_VERSION: "1.52.2"
+  # renovate: datasource=crate depName=cargo-nextest
+  NEXTEST_VERSION: "0.9.152"
+  # renovate: datasource=crate depName=mdbook
+  MDBOOK_VERSION: "0.5.4"
+
+# On a pull request, a new push makes the run before it useless: it is cancelled to free the
+# runner. On main, each run has its own group: none is cancelled.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    # Formatting, clippy, width of the Markdown prose, mdBook and rustdoc without warnings.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: tools-lint-${{ hashFiles('rust-toolchain.toml', '.gitea/workflows/ci.yaml') }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: target-lint-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Rust and tools
+        env:
+          TOOLS: mdbook@${{ env.MDBOOK_VERSION }}
+        run: .gitea/install-rust.sh
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Markdown width
+        run: |
+          tools/md-width.py --self-test
+          tools/md-width.py
+      - name: mdBook
+        run: |
+          mdbook build docs/book 2>&1 | tee mdbook.log
+          ! grep -E 'WARN|ERROR' mdbook.log
+      - name: Rustdoc
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --locked
+
+  hygiene:
+    # Dependencies (licences, RustSec, sources), unused dependencies, spelling.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: tools-hygiene-${{ hashFiles('rust-toolchain.toml', '.gitea/workflows/ci.yaml') }}
+      - name: Rust and tools
+        env:
+          TOOLS: >-
+            cargo-deny@${{ env.CARGO_DENY_VERSION }} cargo-machete@${{ env.CARGO_MACHETE_VERSION }}
+            typos-cli@${{ env.TYPOS_VERSION }}
+        run: .gitea/install-rust.sh
+      - name: cargo deny
+        run: cargo deny --locked check
+      - name: cargo machete
+        run: cargo machete
+      - name: typos
+        run: typos
+
+  test:
+    # Tests (nextest, with a JUnit report) and doctests.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: tools-test-${{ hashFiles('rust-toolchain.toml', '.gitea/workflows/ci.yaml') }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: target-test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Rust and tools
+        env:
+          TOOLS: cargo-nextest@${{ env.NEXTEST_VERSION }}
+        run: .gitea/install-rust.sh
+      - name: nextest
+        run: cargo nextest run --workspace --all-features --locked --profile ci --no-tests=pass
+      - name: Doctests
+        run: cargo test --doc --workspace --all-features --locked

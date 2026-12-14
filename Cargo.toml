@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+# See docs/adr/0002-licence-et-nom.md.
+license = "AGPL-3.0-only"
+authors = ["CDS74"]
+repository = "https://archive.cds74.org/CDS74/thkit"
+readme = "README.md"
+categories = ["parser-implementations", "command-line-utilities"]
+keywords = ["caving", "therion", "survey", "parser"]
+
+# Dependency versions, declared once for the whole workspace (internal and external
+# crates); a crate uses them with `name.workspace = true`.
+# An entry is only added when a crate actually needs it.
+[workspace.dependencies]
+thkit-parser = { path = "crates/thkit-parser", version = "0.1.0" }
+# Test support, not published.
+thkit-testkit = { path = "crates/thkit-testkit" }
+clap = { version = "4.6", features = ["derive"] }
+# Test-only dependencies.
+assert_cmd = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+# "pedantic" group enabled, with a few justified exceptions.
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+# Restriction: no implicit panic outside tests (see clippy.toml).
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+float_cmp = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

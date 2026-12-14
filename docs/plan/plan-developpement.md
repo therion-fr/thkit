@@ -1,0 +1,31 @@
+# Plan de développement
+
+Le ticket chapeau CDS74/ngkarst#709 lie ngkarst à des dépôts Git de topographies Therion. thkit en
+porte les lots B et C. Les lots A (dossiers et comptes de service de ngkarst) vivent dans
+CDS74/ngkarst.
+
+## Tickets
+
+| Lot | Ticket | Objet | Dépend de | État |
+|---|---|---|---|---|
+| B1 | #1 | Amorçage du dépôt : structure, règles, CI, image Docker avec Therion 6.4.1 | — | fait |
+| B2 | #2 | Socle de l'outil : lecteur minimal Therion, client ngkarst, client de forge, issue de suivi | #1 | à faire |
+| B3 | #3 | `link-init` et `link-update` : lier chaque `thconfig` à une cavité de ngkarst | #2, ngkarst#727, ngkarst#728 | à faire |
+| B4 | #4 | `therion-update` et `check-pr` : publier les sorties Therion, contrôler une PR | #3 | à faire |
+| C1 | #5 | Parseur Therion structurel, sans perte | #2 | à faire |
+| C2 | #6 | Visiteurs de l'arbre Therion | #5 | à faire |
+
+## Ordre
+
+```
+#1 ──► #2 ──┬──► #3 ──► #4
+            │     ▲
+            │     └── ngkarst#727 (dossiers), ngkarst#728 (comptes de service)
+            └──► #5 ──► #6
+```
+
+Le lot B (#2 à #4) livre l'outil de CI. Le lot C (#5, #6) remplace le lecteur minimal de #2 par le
+parseur complet, puis ajoute les visiteurs ; il ne change pas les résultats de l'outil. Les deux
+lots avancent en parallèle après #2.
+
+Chaque PR met à jour la colonne « État » de son ticket.

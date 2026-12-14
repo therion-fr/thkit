@@ -1,0 +1,15 @@
+[package]
+name = "thkit-parser"
+description = "Lossless parser of Therion projects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+categories.workspace = true
+keywords.workspace = true
+
+[lints]
+workspace = true
