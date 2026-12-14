@@ -1,0 +1,41 @@
+# Review of a pull request by the `claude` account: asking `claude` for a review starts this job
+# (to review new commits, ask again). The analysis follows the forge:pr-review skill (plugin forge
+# of magicsaleve/cc/forge), installed at its latest version on each run; the action of
+# CDS74/revue-claude prepares the review, sets the verdict and publishes it.
+# Taken from .gitea/workflows/claude-review.yaml of CDS74/ngkarst. Secrets of the CDS74
+# organisation, set by forge.yml of CDS74/cds74-ansible.
+#
+# pull_request_target: the workflow is read from the BASE branch, so that a pull request cannot
+# rewrite it to read the secrets; the code of the pull request is read, never run.
+#
+# CDS74/revue-claude is private: the runner cannot clone a private action (`uses: https://…`,
+# "repository not found"). The job clones it with the token of `claude` (read), then calls it by
+# its local path.
+name: revue-claude
+on:
+  pull_request_target:
+    types: [review_requested]
+jobs:
+  revue:
+    if: github.event.requested_reviewer.login == 'claude'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: revue-claude-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Fetch the review action
+        env:
+          JETON: ${{ secrets.CLAUDE_GITEA_TOKEN }}
+        run: >-
+          git -c "http.extraHeader=Authorization: token $JETON"
+          clone -q --depth 1 --branch v1
+          "$GITHUB_SERVER_URL/CDS74/revue-claude.git" .revue-claude
+      - uses: ./.revue-claude
+        with:
+          oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          gitea_token: ${{ secrets.CLAUDE_GITEA_TOKEN }}
+          review_drafts: 'true'
+          skill: forge:pr-review
+          skill_plugin: forge@magicsaleve-forge
+          skill_marketplace: https://gitlab.com/magicsaleve/cc/forge.git
