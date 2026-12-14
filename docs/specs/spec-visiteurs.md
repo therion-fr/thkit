@@ -74,9 +74,11 @@ Vocabulaire :
 - **V-12** Le mode à blanc calcule le lot sans rien écrire. Il rend la liste des fichiers
   déplacés (ancien et nouveau chemin) et des lignes réécrites (fichier, ligne, ancien et nouveau
   texte).
-- **V-13** L'écriture d'un lot écrit d'abord chaque fichier modifié ou déplacé, puis retire
-  l'ancien chemin de chaque fichier déplacé. Elle peut écrire sous une autre racine que celle du
-  corpus : le comparateur s'en sert.
+- **V-13** L'écriture d'un lot écrit d'abord chaque fichier modifié ou déplacé dans un fichier
+  temporaire voisin. Si une de ces écritures échoue, elle retire les fichiers temporaires : aucun
+  fichier du corpus ne change. Sinon, chaque fichier temporaire remplace son fichier, puis
+  l'écriture retire l'ancien chemin de chaque fichier déplacé. Elle peut écrire sous une autre
+  racine que celle du corpus : le comparateur s'en sert.
 
 ## Déplacer ou renommer un fichier
 

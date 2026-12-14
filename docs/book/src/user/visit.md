@@ -9,7 +9,8 @@ thkit move data/a.th data/2014/a.th --dry-run   # what the move would write
 thkit rename-survey b.part.cave bb             # rename the survey b of part of cave
 ```
 
-Each command takes `--repo path` to read another repository. The folders that `.thkit.toml`
+Each command takes `--repo path` to read another repository. The paths that `move`, and the
+`thconfig` that `--compare` take, are relative to this repository. The folders that `.thkit.toml`
 excludes are left out, as for `thkit status`.
 
 ## `thkit inspect`
@@ -67,6 +68,9 @@ reference that goes through the survey:
 
 The command refuses a name that is not a Therion identifier, and a name that a neighbour survey
 already has.
+
+The command writes each file first to a temporary file next to it. If one of these writes fails,
+no file of the repository changes.
 
 ## Dry run and comparison
 

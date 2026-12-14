@@ -62,7 +62,7 @@ fn renaming_a_survey_keeps_the_centreline() {
     let renames = [SurveyRename::new("rabbit", "lapin")];
     let comparison = compare(&corpus, &thconfig, &plan, &renames, &therion(), work.root()).unwrap();
     print!("{}", comparison.report());
-    assert_ne!(comparison.verdict, Verdict::Different);
+    assert_eq!(comparison.verdict, Verdict::SameCentreline);
     assert!(comparison.shots > 0);
 }
 

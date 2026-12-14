@@ -342,7 +342,10 @@ impl Plan {
         self.write_under(&self.root)
     }
 
-    /// Writes the plan in a copy of the corpus whose root is `root`.
+    /// Writes the plan in a copy of the corpus whose root is `root`. Each file is first written
+    /// to a temporary file next to its new path; if one of these writes fails, the temporary
+    /// files are removed and no file of the corpus changes. Then each temporary file replaces its
+    /// file, and the old paths of the files moved are removed.
     ///
     /// # Errors
     ///
@@ -352,12 +355,27 @@ impl Plan {
             Ok(relative) => root.join(relative),
             Err(_) => path.to_path_buf(),
         };
+        let mut written: Vec<(PathBuf, PathBuf)> = Vec::new();
         for file in &self.files {
             let to = place(&file.to);
-            if let Some(parent) = to.parent() {
-                std::fs::create_dir_all(parent)?;
+            let mut name = to.file_name().unwrap_or_default().to_os_string();
+            name.push(".thkit-tmp");
+            let temporary = to.with_file_name(name);
+            let result = to
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&temporary, &file.bytes));
+            if let Err(error) = result {
+                let _ = std::fs::remove_file(&temporary);
+                for (temporary, _) in &written {
+                    let _ = std::fs::remove_file(temporary);
+                }
+                return Err(error);
             }
-            std::fs::write(to, &file.bytes)?;
+            written.push((temporary, to));
+        }
+        for (temporary, to) in &written {
+            std::fs::rename(temporary, to)?;
         }
         for file in &self.files {
             if file.to != file.from {

@@ -107,3 +107,30 @@ fn refuses_a_move_that_another_file_would_shadow() {
             .contains("a configuration file does not move")
     );
 }
+
+#[test]
+fn keeps_absolute_names_absolute_and_untouched() {
+    let tree = project();
+    let root = tree.root().display().to_string();
+    tree.write(
+        "cave.th",
+        format!("survey cave\n  input {root}/data/a\n  input data/b\nendsurvey\n").as_bytes(),
+    );
+    tree.write(
+        "data/a.th",
+        format!("input {root}/shared/c.th2\n").as_bytes(),
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    // The moved file names another file by an absolute path: that name does not change.
+    let plan = move_file(&corpus, "data/a.th".as_ref(), "x/a.th".as_ref())
+        .unwrap()
+        .plan(&corpus)
+        .unwrap();
+    assert_eq!(
+        plan.report(),
+        format!(
+            "move data/a.th -> x/a.th\n\
+             cave.th:2\n  -   input {root}/data/a\n  +   input {root}/x/a\n"
+        )
+    );
+}

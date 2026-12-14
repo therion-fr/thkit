@@ -12,7 +12,7 @@ use crate::config::Config;
 /// What to do with the batch.
 #[derive(Debug, Clone, clap::Args)]
 pub(crate) struct Options {
-    /// Root of the survey repository.
+    /// Root of the survey repository. The paths of the command are relative to it.
     #[arg(long, default_value = ".")]
     pub(crate) repo: PathBuf,
     /// List the files moved and the lines rewritten; write nothing.
@@ -53,8 +53,8 @@ pub(crate) fn run(
     let corpus = Corpus::from_repository(&options.repo, &config.scan.exclude)?;
     let (batch, renames): (Batch, Vec<SurveyRename>) = match transform {
         Transform::Move { from, to } => {
-            let from = absolute(from)?;
-            let to = absolute(to)?;
+            let from = absolute(&options.repo.join(from))?;
+            let to = absolute(&options.repo.join(to))?;
             (thkit_visit::move_file(&corpus, &from, &to)?, Vec::new())
         }
         Transform::RenameSurvey { full, new } => (
@@ -71,7 +71,7 @@ pub(crate) fn run(
             },
             None => Therion::Program(options.therion.clone()),
         };
-        let thconfig = thkit_parser::paths::normalize(&absolute(thconfig)?);
+        let thconfig = absolute(&options.repo.join(thconfig))?;
         let work = std::env::temp_dir().join(format!("thkit-compare-{}", std::process::id()));
         let result = compare(&corpus, &thconfig, &plan, &renames, &therion, &work);
         let _ = std::fs::remove_dir_all(&work);

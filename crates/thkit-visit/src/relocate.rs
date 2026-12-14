@@ -84,16 +84,19 @@ pub fn move_file(corpus: &Corpus, from: &Path, to: &Path) -> Result<Batch, Trans
         } else {
             continue;
         };
-        let name = if Path::new(&link.name).is_absolute() {
-            target.to_string_lossy().into_owned()
-        } else if folder == link.folder && link.target != from {
+        let strip = |path: String| match path.strip_suffix(link.suffix) {
+            Some(stripped) if !link.suffix.is_empty() => stripped.to_owned(),
+            _ => path,
+        };
+        let name = if link.target != from
+            && (Path::new(&link.name).is_absolute() || folder == link.folder)
+        {
+            // Neither the target nor the folder of the name changes.
             link.name.clone()
+        } else if Path::new(&link.name).is_absolute() {
+            strip(target.to_string_lossy().into_owned())
         } else {
-            let relative = relative_path(&folder, &target);
-            match relative.strip_suffix(link.suffix) {
-                Some(stripped) if !link.suffix.is_empty() => stripped.to_owned(),
-                _ => relative,
-            }
+            strip(relative_path(&folder, &target))
         };
         if let Some(found) = resolve(&name, &folders, &link.suffixes, exists_after)
             && found != target
