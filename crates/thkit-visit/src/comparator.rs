@@ -43,6 +43,18 @@ pub enum CompareError {
     /// The `thconfig` is not in the corpus.
     #[error("{0} is not under the root of the corpus")]
     Outside(String),
+    /// A link of the repository leads out of it: Therion could write through it in a copy.
+    #[error("the link {0} leads out of the repository: no comparison")]
+    Link(String),
+    /// An output of the project lies outside the repository: Therion would write it there.
+    #[error("the output {0} lies outside the repository: no comparison")]
+    Output(String),
+    /// The project does not read any file that the batch changes.
+    #[error("{0} reads none of the files that the change touches: no comparison")]
+    NotCovered(String),
+    /// The project gives no shot: equal centrelines would prove nothing.
+    #[error("{0} gives no shot: no comparison")]
+    NoShot(String),
     /// Therion fails.
     #[error("Therion fails on the {side} copy:\n{log}")]
     Therion {
@@ -150,6 +162,23 @@ pub fn compare(
         .strip_prefix(&corpus.root)
         .map_err(|_| CompareError::Outside(thconfig.display().to_string()))?
         .to_path_buf();
+    let project = corpus
+        .projects
+        .iter()
+        .filter(|project| project.thconfig == thconfig);
+    let covered = project
+        .clone()
+        .flat_map(|project| project.files.iter())
+        .any(|file| plan.files.iter().any(|planned| planned.from == file.path));
+    if !covered {
+        return Err(CompareError::NotCovered(corpus.shown(thconfig)));
+    }
+    if let Some(export) = project
+        .flat_map(|project| project.exports.iter())
+        .find(|export| !normalize(&export.output).starts_with(&corpus.root))
+    {
+        return Err(CompareError::Output(export.output.display().to_string()));
+    }
     let before = work.join("before");
     let after = work.join("after");
     for side in [&before, &after] {
@@ -160,8 +189,7 @@ pub fn compare(
     }
     plan.write_under(&after)
         .map_err(io(format!("write the batch in {}", after.display())))?;
-    // Therion does not create the folders of its outputs. An output outside the root is left
-    // alone: the comparator writes only in its copies.
+    // Therion does not create the folders of its outputs: all of them are under the root.
     let outputs: Vec<PathBuf> = corpus
         .projects
         .iter()
@@ -213,6 +241,9 @@ pub fn compare(
             .find(|(other, _)| other == path)
             .map_or_else(String::new, |(_, crc)| crc.clone());
         outputs.push((path.clone(), before.clone(), after));
+    }
+    if earlier.is_empty() && later.is_empty() {
+        return Err(CompareError::NoShot(corpus.shown(thconfig)));
     }
     let verdict = if !removed.is_empty() || !added.is_empty() {
         Verdict::Different
@@ -371,10 +402,15 @@ fn copy_tree(from: &Path, to: &Path, roots: (&Path, &Path)) -> Result<(), Compar
 }
 
 /// Copies a link. An absolute link into the repository points into the copy instead: a write
-/// in the copy never reaches the repository.
+/// in the copy never reaches the repository. A link that leads out of the repository is
+/// refused: Therion could write through it.
 #[cfg(unix)]
 fn copy_link(source: &Path, target: &Path, roots: (&Path, &Path)) -> Result<(), CompareError> {
     let mut link = std::fs::read_link(source).map_err(io(format!("read {}", source.display())))?;
+    let folder = source.parent().unwrap_or(roots.0);
+    if !normalize(&folder.join(&link)).starts_with(roots.0) {
+        return Err(CompareError::Link(source.display().to_string()));
+    }
     if let Ok(inside) = link.strip_prefix(roots.0) {
         link = roots.1.join(inside);
     }

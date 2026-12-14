@@ -190,3 +190,27 @@ fn fixes_source_bitmap_and_map_image() {
          thconfig:1\n  - source cave.th\n  + source data/cave.th\n"
     );
 }
+
+/// A rename in the same folder keeps the paths that the file holds as they are written.
+#[test]
+fn a_rename_in_the_same_folder_keeps_the_own_paths() {
+    let tree = TempTree::new(
+        "relocate-rename",
+        &[
+            ("thconfig", b"source cave.th\n"),
+            ("cave.th", b"survey cave\n  input data/a\nendsurvey\n"),
+            ("data/a.th2", b"scrap s1 -sketch ./scan.jpg 0 0\nendscrap\n"),
+            ("data/a.th", b"input ./a.th2\n"),
+        ],
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let plan = move_file(&corpus, "data/a.th2".as_ref(), "data/b.th2".as_ref())
+        .unwrap()
+        .plan(&corpus)
+        .unwrap();
+    assert_eq!(
+        plan.report(),
+        "move data/a.th2 -> data/b.th2\n\
+         data/a.th:1\n  - input ./a.th2\n  + input b.th2\n"
+    );
+}

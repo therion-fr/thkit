@@ -194,3 +194,53 @@ fn refuses_to_change_through_a_link() {
     assert!(matches!(error, EditError::Outside(_)), "{error}");
     assert_eq!(outer.read("outside/x.th"), "survey x\nendsurvey\n");
 }
+
+/// A file changed since the plan, or a new path taken since the plan: nothing is written.
+#[test]
+fn refuses_to_write_a_stale_plan() {
+    let tree = project();
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let mut batch = Batch::default();
+    batch.insert(&corpus.root.join("part.th"), 0, "# note\n");
+    let plan = batch.plan(&corpus).unwrap();
+    tree.write("part.th", b"survey part\n# mine\nendsurvey\n");
+    let error = plan.write().unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .ends_with("part.th changed since the plan: nothing written")
+    );
+    assert_eq!(tree.read("part.th"), "survey part\n# mine\nendsurvey\n");
+
+    let mut batch = Batch::default();
+    batch.move_file(&corpus.root.join("part.th"), &corpus.root.join("new.th"));
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let plan = batch.plan(&corpus).unwrap();
+    tree.write("new.th", b"taken\n");
+    let error = plan.write().unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .ends_with("new.th exists since the plan: nothing written")
+    );
+    assert_eq!(tree.read("part.th"), "survey part\n# mine\nendsurvey\n");
+}
+
+/// A write that fails removes the folders that it created.
+#[test]
+fn a_failed_write_removes_the_new_folders() {
+    let tree = project();
+    tree.write("part.th.thkit-tmp", b"in the way\n");
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let mut batch = Batch::default();
+    batch.move_file(
+        &corpus.root.join("cave.th"),
+        &corpus.root.join("new/deep/cave.th"),
+    );
+    batch.insert(&corpus.root.join("part.th"), 0, "# note\n");
+    let plan = batch.plan(&corpus).unwrap();
+    assert!(plan.write().is_err());
+    assert!(!tree.path("new").exists());
+    assert!(tree.path("cave.th").is_file());
+    assert_eq!(tree.read("part.th"), "survey part\nendsurvey\n");
+}

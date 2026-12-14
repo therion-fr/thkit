@@ -16,7 +16,8 @@ excludes are left out, as for `thkit status`.
 The commands never change a file outside this repository, even a file that a project of the
 repository includes (`input ../shared/x`) or a file in a folder that links outside it. They
 never change a file that is a symbolic link. In these cases they fail and write nothing. A file
-that they rewrite keeps its permissions.
+that they rewrite keeps its permissions. If a file changes between the computation and the
+write, for example during a comparison, the command fails and writes nothing.
 
 ## `thkit inspect`
 
@@ -99,6 +100,10 @@ centreline and the CRC of each output:
 | `identical` | same shots, same outputs |
 | `same centreline` | same shots; some outputs change, for example the names in a model |
 | `different` | the shots change: the command writes nothing and fails |
+
+The comparison fails and writes nothing if the project reads none of the files that the change
+touches, if the project gives no shot, if an output of the project is outside the repository,
+or if a symbolic link of the repository leads out of it.
 
 Run `--compare` only on a repository that you trust. Therion runs the commands that the project
 gives it, for example a `system` command of a layout.

@@ -1,6 +1,7 @@
 //! Move or rename a file, and fix every path that names it (rules V-14 to V-17 of
 //! `docs/specs/spec-visiteurs.md`).
 
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use thkit_parser::Link;
@@ -65,6 +66,7 @@ pub fn move_file(corpus: &Corpus, from: &Path, to: &Path) -> Result<Batch, Trans
     let new_folder = parent(&to);
     let mut batch = Batch::default();
     batch.move_file(&from, &to);
+    let mut trees: HashMap<PathBuf, SourceFile> = HashMap::new();
     let exists_after = |path: &Path| path == to || (path != from && path.is_file());
     for link in &corpus.links {
         let target = if link.target == from {
@@ -111,7 +113,7 @@ pub fn move_file(corpus: &Corpus, from: &Path, to: &Path) -> Result<Batch, Trans
             )));
         }
         if name != link.name {
-            let arg = link_arg(corpus, link)?.ok_or_else(|| {
+            let arg = link_arg(corpus, link, &mut trees)?.ok_or_else(|| {
                 refuse(format!(
                     "the name of `{} {}` in {} cannot be found",
                     link.command,
@@ -146,7 +148,8 @@ struct OwnPaths<'a> {
 
 impl OwnPaths<'_> {
     fn rebase(&self, text: &str) -> Option<String> {
-        if text.is_empty() || Path::new(text).is_absolute() {
+        // Same folder: every relative path still names the same file.
+        if self.old_folder == self.new_folder || text.is_empty() || Path::new(text).is_absolute() {
             return None;
         }
         let target = normalize(&self.old_folder.join(text));
@@ -252,12 +255,20 @@ fn resolve(
 }
 
 /// The argument that holds the name of a link.
-fn link_arg(corpus: &Corpus, link: &Link) -> Result<Option<Arg>, CorpusError> {
+/// The argument that names the target of a link. `trees` keeps each file parsed once.
+fn link_arg(
+    corpus: &Corpus,
+    link: &Link,
+    trees: &mut HashMap<PathBuf, SourceFile>,
+) -> Result<Option<Arg>, CorpusError> {
     let Some(position) = link.position else {
         return Ok(None);
     };
-    let file = corpus.tree(&link.file)?;
-    Ok(arg_at(&file, position))
+    let file = match trees.entry(link.file.clone()) {
+        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::hash_map::Entry::Vacant(entry) => entry.insert(corpus.tree(&link.file)?),
+    };
+    Ok(arg_at(file, position))
 }
 
 /// The argument of a file that starts at `position`.

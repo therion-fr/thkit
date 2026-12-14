@@ -128,6 +128,8 @@ enum Fake {
     OutputChanges,
     /// It fails.
     Fails,
+    /// It gives no shot.
+    NoShot,
 }
 
 /// A fake Therion that writes the export `database`, in the folder where it runs.
@@ -143,6 +145,7 @@ fn fake_therion(folder: &TempTree, fake: Fake) -> String {
         Fake::Different => shot(by_copy),
         Fake::OutputChanges => format!("{}echo \"{by_copy}\" > out.pdf.crc\n", shot("1")),
         Fake::Fails => "echo 'therion: error -- broken' > therion.log\nexit 1\n".to_owned(),
+        Fake::NoShot => "echo 'From,To,Length(m)' > thkit-compare.csv\n".to_owned(),
     };
     folder.write("therion", format!("#!/bin/sh\n{body}").as_bytes());
     let path = folder.path("therion");
@@ -201,6 +204,61 @@ fn compare_writes_only_if_the_centreline_stays() {
         assert!(text.ends_with(end), "{text}");
         assert_eq!(snapshot(&tree), before);
     }
+}
+
+/// The comparisons that would prove nothing, or let Therion write out of the repository, fail
+/// and write nothing.
+#[cfg(unix)]
+#[test]
+fn refuses_a_comparison_that_proves_nothing_or_leaves_the_repository() {
+    let expect = |tree: &TempTree, fake: Fake, args: &[&str], end: &str| {
+        let tools = TempTree::new("cli-fake-therion", &[]);
+        let therion = fake_therion(&tools, fake);
+        let before = snapshot(tree);
+        let mut all = vec!["move", "data/a.th", "b.th", "--therion", &therion];
+        all.extend(args);
+        let (ok, text) = thkit(tree, &all);
+        assert!(!ok, "{text}");
+        assert!(text.ends_with(end), "{text}");
+        assert_eq!(snapshot(tree), before);
+    };
+    // No shot.
+    let tree = repository();
+    let compare = ["--compare", "thconfig"];
+    expect(
+        &tree,
+        Fake::NoShot,
+        &compare,
+        "error: thconfig gives no shot: no comparison\n",
+    );
+    // A project that does not read the moved file.
+    let tree = repository();
+    tree.write("other/thconfig", b"source other.th\n");
+    tree.write("other/other.th", b"survey other\nendsurvey\n");
+    expect(
+        &tree,
+        Fake::Same,
+        &["--compare", "other/thconfig"],
+        "error: other/thconfig reads none of the files that the change touches: no comparison\n",
+    );
+    // An output outside the repository.
+    let tree = repository();
+    tree.write("thconfig", b"source cave.th\nexport map -o ../plan.pdf\n");
+    let end = format!(
+        "error: the output {} lies outside the repository: no comparison\n",
+        tree.root().parent().unwrap().join("plan.pdf").display()
+    );
+    expect(&tree, Fake::Same, &compare, &end);
+    // A link out of the repository.
+    let tree = repository();
+    let outside = TempTree::new("cli-outside-link", &[("x.txt", b"x\n")]);
+    std::os::unix::fs::symlink(outside.root(), tree.path("out")).unwrap();
+    let end = format!(
+        "error: the link {} leads out of the repository: no comparison\n",
+        tree.path("out").display()
+    );
+    expect(&tree, Fake::Same, &compare, &end);
+    assert_eq!(outside.read("x.txt"), "x\n");
 }
 
 /// A relative `--therion` names a program from the current folder, not from the copy.

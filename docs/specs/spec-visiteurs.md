@@ -80,14 +80,15 @@ Vocabulaire :
 - **V-12** Le mode à blanc calcule le lot sans rien écrire. Il rend la liste des fichiers
   déplacés (ancien et nouveau chemin) et des lignes réécrites (fichier, ligne, ancien et nouveau
   texte).
-- **V-13** L'écriture d'un lot écrit d'abord chaque fichier modifié ou déplacé dans un fichier
-  temporaire voisin. Si une de ces écritures échoue, elle retire les fichiers temporaires : aucun
-  fichier du corpus ne change. Sinon, chaque fichier temporaire remplace son fichier, puis
-  l'écriture retire l'ancien chemin de chaque fichier déplacé. Le nouveau fichier garde les droits
-  du fichier qu'il remplace. Si cette deuxième phase échoue,
-  l'écriture retire les fichiers temporaires restants, et l'erreur liste les fichiers déjà
-  changés. Elle peut écrire sous une autre
-  racine que celle du corpus : le comparateur s'en sert.
+- **V-13** L'écriture d'un lot vérifie d'abord que chaque fichier a encore les octets que le
+  lot a lus, et que le nouveau chemin de chaque déplacement est libre. Sinon, elle n'écrit rien.
+  Ensuite, elle écrit chaque fichier modifié ou déplacé dans un fichier temporaire voisin, créé
+  de façon exclusive. Si une de ces écritures échoue, elle retire les fichiers temporaires et
+  les dossiers créés : aucun fichier du corpus ne change. Sinon, chaque fichier temporaire
+  remplace son fichier, avec les droits du fichier remplacé, puis l'écriture retire l'ancien
+  chemin de chaque fichier déplacé. Si cette deuxième phase échoue, l'écriture retire les
+  fichiers temporaires restants, et l'erreur liste les fichiers déjà changés. L'écriture peut
+  se faire sous une autre racine que celle du corpus : le comparateur s'en sert.
 
 ## Déplacer ou renommer un fichier
 
@@ -147,11 +148,18 @@ Vocabulaire :
 
 - **V-21** Le comparateur compile un projet deux fois avec Therion, avant et après un lot, dans
   deux copies du dépôt, dans un dossier de travail qu'il crée seul (nom imprévisible, mode 0700).
-  Il refuse un lot qui change un fichier hors du dépôt : les copies ne le contiennent pas. Il
-  crée dans chaque copie le dossier de chaque sortie déclarée : Therion ne le crée pas. Il écrit
-  dans le dossier du `thconfig` une configuration d'enveloppe : elle charge le `thconfig` par
-  `input` et ajoute l'export `database` au format CSV. Therion tourne avec
-  `--reproducible-output` et `--generate-output-crc`.
+  Il refuse la comparaison dans ces cas :
+
+  - le lot change un fichier hors du dépôt : les copies ne le contiennent pas ;
+  - le projet ne lit aucun fichier que le lot change : la comparaison ne prouverait rien ;
+  - une sortie du projet est hors du dépôt : Therion l'écrirait hors des copies ;
+  - un lien symbolique du dépôt mène hors du dépôt : Therion pourrait écrire à travers lui.
+
+  Dans les copies, un lien absolu qui vise le dépôt vise la copie. Le comparateur crée dans
+  chaque copie le dossier de chaque sortie déclarée : Therion ne le crée pas. Il écrit dans le
+  dossier du `thconfig` une configuration d'enveloppe : elle charge le `thconfig` par `input` et
+  ajoute l'export `database` au format CSV. Therion tourne avec `--reproducible-output` et
+  `--generate-output-crc`.
 - **V-22** La commande Therion est un paramètre : un programme local ou l'image Docker du dépôt.
 - **V-23** Le comparateur compare :
 
@@ -163,7 +171,8 @@ Vocabulaire :
   « polygonale identique » si seules des sorties changent : un renommage de `survey` change les
   sorties qui portent les noms (modèle `.lox`, SVG, XHTML). Il est « différent » sinon, avec les
   visées qui changent. Un échec de Therion d'un côté ou de l'autre est une erreur, avec la fin de
-  son journal.
+  son journal. Un projet sans aucune visée est une erreur aussi : deux polygonales vides ne
+  prouvent rien.
 
 ## Visiteurs d'exemple
 

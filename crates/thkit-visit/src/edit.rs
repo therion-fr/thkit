@@ -255,6 +255,7 @@ impl Batch {
                     to,
                     bytes,
                     lines,
+                    checksum: checksum(&file.bytes),
                 });
             }
         }
@@ -323,6 +324,16 @@ pub struct PlannedFile {
     pub bytes: Vec<u8>,
     /// The lines rewritten.
     pub lines: Vec<ChangedLine>,
+    /// A checksum of the bytes that the plan read: the write checks that the file still holds
+    /// them.
+    pub checksum: u64,
+}
+
+/// A checksum of bytes, the same from one run to the next.
+fn checksum(bytes: &[u8]) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hasher::write(&mut hasher, bytes);
+    std::hash::Hasher::finish(&hasher)
 }
 
 /// A line rewritten, or several lines when one edit spans them.
@@ -372,19 +383,17 @@ impl Plan {
         self.write_under(&self.root)
     }
 
-    /// Writes the plan in a copy of the corpus whose root is `root`. Each file is first written
-    /// to a temporary file next to its new path; if one of these writes fails, the temporary
-    /// files are removed and no file of the corpus changes. Then each temporary file replaces its
-    /// file, and the old paths of the files moved are removed.
-    ///
-    /// # Errors
-    ///
-    /// The first error of the file system.
-    pub fn write_under(&self, root: &Path) -> std::io::Result<()> {
-        let place = |path: &Path| match path.strip_prefix(&self.root) {
+    /// The path in the copy whose root is `root` of a path of the corpus.
+    fn place(&self, root: &Path, path: &Path) -> PathBuf {
+        match path.strip_prefix(&self.root) {
             Ok(relative) => root.join(relative),
             Err(_) => path.to_path_buf(),
-        };
+        }
+    }
+
+    /// Refuses a write outside the copy, a file changed since the plan, and a new path taken.
+    fn check_before_write(&self, root: &Path) -> std::io::Result<()> {
+        let place = |path: &Path| self.place(root, path);
         // A copy holds only the files under the root: never write outside it.
         if root != self.root
             && let Some(file) = self
@@ -398,19 +407,66 @@ impl Plan {
                 self.root.display()
             )));
         }
+        for file in &self.files {
+            let from = place(&file.from);
+            let now = std::fs::read(&from)?;
+            if checksum(&now) != file.checksum {
+                return Err(std::io::Error::other(format!(
+                    "{} changed since the plan: nothing written",
+                    from.display()
+                )));
+            }
+            let to = place(&file.to);
+            if file.to != file.from && std::fs::symlink_metadata(&to).is_ok() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("{} exists since the plan: nothing written", to.display()),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the plan in a copy of the corpus whose root is `root`. First, it checks that each
+    /// file still holds the bytes that the plan read, and that each new path of a move is free.
+    /// Each file is then written to a temporary file next to its new path; if one of these
+    /// writes fails, the temporary files and the folders created are removed, and no file of the
+    /// corpus changes. Then each temporary file replaces its file, and the old paths of the
+    /// files moved are removed.
+    ///
+    /// # Errors
+    ///
+    /// The first error of the file system.
+    pub fn write_under(&self, root: &Path) -> std::io::Result<()> {
+        let place = |path: &Path| self.place(root, path);
+        self.check_before_write(root)?;
         let mut written: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut folders: Vec<PathBuf> = Vec::new();
+        let undo = |written: &[(PathBuf, PathBuf)], folders: &[PathBuf]| {
+            for (temporary, _) in written {
+                let _ = std::fs::remove_file(temporary);
+            }
+            // The deepest folders first: `remove_dir` removes only an empty folder.
+            for folder in folders.iter().rev() {
+                let _ = std::fs::remove_dir(folder);
+            }
+        };
         for file in &self.files {
             let to = place(&file.to);
             let mut name = to.file_name().unwrap_or_default().to_os_string();
             name.push(".thkit-tmp");
             let temporary = to.with_file_name(name);
-            if let Some(parent) = to.parent()
-                && let Err(error) = std::fs::create_dir_all(parent)
-            {
-                for (temporary, _) in &written {
-                    let _ = std::fs::remove_file(temporary);
+            if let Some(parent) = to.parent() {
+                let missing: Vec<PathBuf> = parent
+                    .ancestors()
+                    .take_while(|folder| !folder.exists())
+                    .map(Path::to_path_buf)
+                    .collect();
+                if let Err(error) = std::fs::create_dir_all(parent) {
+                    undo(&written, &folders);
+                    return Err(error);
                 }
-                return Err(error);
+                folders.extend(missing.into_iter().rev());
             }
             // `create_new` fails if the path exists, and never follows a link placed there.
             let result = std::fs::OpenOptions::new()
@@ -436,9 +492,7 @@ impl Plan {
                 if created {
                     let _ = std::fs::remove_file(&temporary);
                 }
-                for (temporary, _) in &written {
-                    let _ = std::fs::remove_file(temporary);
-                }
+                undo(&written, &folders);
                 return Err(error);
             }
             written.push((temporary, to));
@@ -470,7 +524,6 @@ struct Resolved {
     encoding: &'static Encoding,
 }
 
-/// The span and the encoding of every line of a file, in the order of the file.
 /// `true` if `path` stays under `root` once the links of both are resolved. The part of `path`
 /// that does not exist yet adds names, without links: it stays where its parent is.
 fn resolves_under(root: &Path, path: &Path) -> bool {
@@ -496,6 +549,7 @@ struct LineEncoding {
     name: &'static str,
 }
 
+/// The span and the encoding of every line of a file, in the order of the file.
 fn line_encodings(file: &SourceFile) -> Vec<LineEncoding> {
     fn push(line: &thkit_parser::tree::Line, out: &mut Vec<LineEncoding>) {
         out.push(LineEncoding {
