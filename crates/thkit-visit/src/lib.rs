@@ -5,15 +5,18 @@
 //! - [`inventory`]: the inventory of surveys, scraps and maps.
 //! - [`edit`]: edits and moves, applied together, with a dry run.
 //! - [`relocate`]: move or rename a file, with the paths that name it.
+//! - [`rename`]: rename a survey, with the references that go through it.
 
 pub mod corpus;
 pub mod edit;
 pub mod inventory;
 pub mod relocate;
+pub mod rename;
 pub mod visit;
 
 pub use corpus::{Corpus, CorpusError};
 pub use edit::{Batch, ChangedLine, Edit, EditError, Move, Plan, PlannedFile, quote};
 pub use inventory::{Inventory, Object, ObjectKind};
 pub use relocate::{TransformError, move_file};
+pub use rename::rename_survey;
 pub use visit::{Context, Visitor, walk_file, walk_files, walk_surveys};
