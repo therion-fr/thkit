@@ -1,0 +1,588 @@
+//! Edits of the files of a corpus: the model, the grouped application, the dry run (rules V-06 to
+//! V-13 of `docs/specs/spec-visiteurs.md`).
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use encoding_rs::{Encoding, UTF_8};
+use thkit_parser::tree::{Arg, Node, SourceFile};
+
+use crate::corpus::Corpus;
+
+/// The replacement of a range of bytes of a file by a text: an insertion if the range is empty, a
+/// deletion if the text is empty (rule V-06).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    /// The file.
+    pub file: PathBuf,
+    /// The bytes replaced.
+    pub span: Range<usize>,
+    /// The new text, before its encoding.
+    pub text: String,
+}
+
+/// The move of a file to a new path; the edits of the file apply to its content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Move {
+    /// The path of the file in the corpus.
+    pub from: PathBuf,
+    /// Its new path.
+    pub to: PathBuf,
+}
+
+/// Error of an edit or of a batch.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EditError {
+    /// Two edits overlap (rule V-10).
+    #[error("overlapping edits in {file}: {first} and {second}")]
+    Overlap {
+        /// The file.
+        file: String,
+        /// The first edit: place, old and new text.
+        first: String,
+        /// The second edit.
+        second: String,
+    },
+    /// The encoding of the line cannot write the new text (rule V-07).
+    #[error("{place}: the encoding {encoding} cannot write `{text}`")]
+    Encoding {
+        /// The place of the edit.
+        place: String,
+        /// The encoding.
+        encoding: &'static str,
+        /// The text.
+        text: String,
+    },
+    /// An argument cut by a joined line cannot be replaced in place.
+    #[error("{place}: the argument `{text}` is cut by a joined line")]
+    Cut {
+        /// The place of the argument.
+        place: String,
+        /// The argument.
+        text: String,
+    },
+    /// An edit or a move names a file outside the corpus.
+    #[error("{0} is not a file of the corpus")]
+    Unknown(String),
+    /// A range lies outside its file.
+    #[error("{file}: the bytes {start}..{end} lie outside the file")]
+    Range {
+        /// The file.
+        file: String,
+        /// Start of the range.
+        start: usize,
+        /// End of the range.
+        end: usize,
+    },
+    /// A move is refused (rule V-11).
+    #[error("cannot move {from} to {to}: {reason}")]
+    Move {
+        /// The file.
+        from: String,
+        /// The new path.
+        to: String,
+        /// Why.
+        reason: String,
+    },
+}
+
+/// Edits and moves applied together, after the traversals that produce them (rule V-09).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Batch {
+    /// The edits.
+    pub edits: Vec<Edit>,
+    /// The moves.
+    pub moves: Vec<Move>,
+}
+
+impl Batch {
+    /// Replaces a range of bytes of a file.
+    pub fn replace(&mut self, file: &Path, span: Range<usize>, text: impl Into<String>) {
+        self.edits.push(Edit {
+            file: file.to_path_buf(),
+            span,
+            text: text.into(),
+        });
+    }
+
+    /// Inserts a text before a byte of a file.
+    pub fn insert(&mut self, file: &Path, at: usize, text: impl Into<String>) {
+        self.replace(file, at..at, text);
+    }
+
+    /// Deletes a range of bytes of a file.
+    pub fn delete(&mut self, file: &Path, span: Range<usize>) {
+        self.replace(file, span, String::new());
+    }
+
+    /// Replaces an argument by a new value, quoted as Therion reads it (rule V-08).
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::Cut`] if a joined line cuts the argument.
+    pub fn replace_arg(&mut self, file: &Path, arg: &Arg, value: &str) -> Result<(), EditError> {
+        let Some(span) = arg.span.clone() else {
+            return Err(EditError::Cut {
+                place: format!(
+                    "{}:{}:{}",
+                    file.display(),
+                    arg.position.line,
+                    arg.position.column
+                ),
+                text: arg.text.clone(),
+            });
+        };
+        self.replace(file, span, quote(value));
+        Ok(())
+    }
+
+    /// Moves a file.
+    pub fn move_file(&mut self, from: &Path, to: &Path) {
+        self.moves.push(Move {
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+        });
+    }
+
+    /// Adds the edits and moves of another batch.
+    pub fn extend(&mut self, other: Batch) {
+        self.edits.extend(other.edits);
+        self.moves.extend(other.moves);
+    }
+
+    /// `true` if the batch changes nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.edits.is_empty() && self.moves.is_empty()
+    }
+
+    /// Computes the new bytes of each file, without writing anything (rule V-12).
+    ///
+    /// # Errors
+    ///
+    /// An [`EditError`] if two edits overlap, if an encoding cannot write a text, or if a move is
+    /// refused.
+    pub fn plan(&self, corpus: &Corpus) -> Result<Plan, EditError> {
+        let moves = self.checked_moves(corpus)?;
+        let mut by_file: BTreeMap<&Path, Vec<&Edit>> = BTreeMap::new();
+        for edit in &self.edits {
+            by_file.entry(&edit.file).or_default().push(edit);
+        }
+        for path in moves.keys() {
+            by_file.entry(path).or_default();
+        }
+        let mut files = Vec::new();
+        for (path, mut edits) in by_file {
+            let file = corpus
+                .file(path)
+                .ok_or_else(|| EditError::Unknown(corpus.shown(path)))?;
+            edits.sort_by(|a, b| {
+                (a.span.start, a.span.end, &a.text).cmp(&(b.span.start, b.span.end, &b.text))
+            });
+            edits.dedup();
+            let shown = corpus.shown(path);
+            let encodings = line_encodings(file);
+            let mut resolved = Vec::new();
+            for edit in &edits {
+                if edit.span.start > edit.span.end || edit.span.end > file.bytes.len() {
+                    return Err(EditError::Range {
+                        file: shown,
+                        start: edit.span.start,
+                        end: edit.span.end,
+                    });
+                }
+                let encoding = encoding_at(&encodings, edit.span.start);
+                let (bytes, _, unmappable) = encoding.encode(&edit.text);
+                if unmappable {
+                    return Err(EditError::Encoding {
+                        place: place(&shown, &file.bytes, edit.span.start, encoding),
+                        encoding: encoding.name(),
+                        text: edit.text.clone(),
+                    });
+                }
+                resolved.push(Resolved {
+                    span: edit.span.clone(),
+                    bytes: bytes.into_owned(),
+                    encoding,
+                });
+            }
+            check_overlaps(&shown, &file.bytes, &resolved)?;
+            let bytes = splice(&file.bytes, &resolved);
+            let lines = changed_lines(&file.bytes, &resolved);
+            let to = moves
+                .get(path)
+                .cloned()
+                .unwrap_or_else(|| path.to_path_buf());
+            if bytes != file.bytes || to != path {
+                files.push(PlannedFile {
+                    from: path.to_path_buf(),
+                    to,
+                    bytes,
+                    lines,
+                });
+            }
+        }
+        Ok(Plan {
+            root: corpus.root.clone(),
+            files,
+        })
+    }
+
+    fn checked_moves(&self, corpus: &Corpus) -> Result<BTreeMap<&Path, PathBuf>, EditError> {
+        let mut moves: BTreeMap<&Path, PathBuf> = BTreeMap::new();
+        for step in &self.moves {
+            let refuse = |reason: &str| EditError::Move {
+                from: corpus.shown(&step.from),
+                to: corpus.shown(&step.to),
+                reason: reason.to_owned(),
+            };
+            if corpus.file(&step.from).is_none() {
+                return Err(refuse("the file is not in the corpus"));
+            }
+            if step.to.exists() {
+                return Err(refuse("the new path exists"));
+            }
+            if moves.values().any(|to| *to == step.to) {
+                return Err(refuse("another file moves to the same path"));
+            }
+            if moves.insert(&step.from, step.to.clone()).is_some() {
+                return Err(refuse("the file moves twice"));
+            }
+        }
+        Ok(moves)
+    }
+}
+
+/// The quoted form of an argument (rule V-08).
+#[must_use]
+pub fn quote(value: &str) -> String {
+    let plain = !value.is_empty()
+        && !value.starts_with('#')
+        && !value.starts_with('[')
+        && !value.contains(|c: char| c.is_whitespace() || c == '"');
+    if plain {
+        value.to_owned()
+    } else {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    }
+}
+
+/// The result of a batch: the new bytes of each file changed or moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// The root of the corpus.
+    pub root: PathBuf,
+    /// The files, sorted by their path in the corpus.
+    pub files: Vec<PlannedFile>,
+}
+
+/// A file that a plan writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedFile {
+    /// Its path in the corpus.
+    pub from: PathBuf,
+    /// Its new path: `from` if it does not move.
+    pub to: PathBuf,
+    /// Its new bytes.
+    pub bytes: Vec<u8>,
+    /// The lines rewritten.
+    pub lines: Vec<ChangedLine>,
+}
+
+/// A line rewritten, or several lines when one edit spans them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedLine {
+    /// The number of the first line.
+    pub line: usize,
+    /// The old text, without its line end.
+    pub old: String,
+    /// The new text, without its line end.
+    pub new: String,
+}
+
+impl Plan {
+    /// The dry run: each move, then each line rewritten (rule V-12).
+    #[must_use]
+    pub fn report(&self) -> String {
+        let mut out = String::new();
+        let shown = |path: &Path| {
+            path.strip_prefix(&self.root)
+                .unwrap_or(path)
+                .display()
+                .to_string()
+        };
+        for file in &self.files {
+            if file.to != file.from {
+                let _ = writeln!(out, "move {} -> {}", shown(&file.from), shown(&file.to));
+            }
+        }
+        for file in &self.files {
+            for line in &file.lines {
+                let _ = writeln!(out, "{}:{}", shown(&file.from), line.line);
+                let _ = writeln!(out, "  - {}", line.old);
+                let _ = writeln!(out, "  + {}", line.new);
+            }
+        }
+        out
+    }
+
+    /// Writes the plan in the corpus: each file at its new path, then removes the old path of each
+    /// file moved (rule V-13).
+    ///
+    /// # Errors
+    ///
+    /// The first error of the file system.
+    pub fn write(&self) -> std::io::Result<()> {
+        self.write_under(&self.root)
+    }
+
+    /// Writes the plan in a copy of the corpus whose root is `root`.
+    ///
+    /// # Errors
+    ///
+    /// The first error of the file system.
+    pub fn write_under(&self, root: &Path) -> std::io::Result<()> {
+        let place = |path: &Path| match path.strip_prefix(&self.root) {
+            Ok(relative) => root.join(relative),
+            Err(_) => path.to_path_buf(),
+        };
+        for file in &self.files {
+            let to = place(&file.to);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(to, &file.bytes)?;
+        }
+        for file in &self.files {
+            if file.to != file.from {
+                std::fs::remove_file(place(&file.from))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Resolved {
+    span: Range<usize>,
+    bytes: Vec<u8>,
+    encoding: &'static Encoding,
+}
+
+/// The span and the encoding of every line of a file, in the order of the file.
+fn line_encodings(file: &SourceFile) -> Vec<(Range<usize>, &'static Encoding)> {
+    fn collect(nodes: &[Node], out: &mut Vec<(Range<usize>, &'static Encoding)>) {
+        for node in nodes {
+            match node {
+                Node::Line(line) => out.push((line.line.span.clone(), line.line.encoding)),
+                Node::Command(command) => {
+                    out.push((command.line.span.clone(), command.line.encoding));
+                }
+                Node::Block(block) => {
+                    out.push((block.open.line.span.clone(), block.open.line.encoding));
+                    collect(&block.nodes, out);
+                    if let Some(close) = &block.close {
+                        out.push((close.line.span.clone(), close.line.encoding));
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(&file.nodes, &mut out);
+    out
+}
+
+fn encoding_at(lines: &[(Range<usize>, &'static Encoding)], offset: usize) -> &'static Encoding {
+    lines
+        .iter()
+        .find(|(span, _)| span.contains(&offset))
+        .or_else(|| lines.last())
+        .map_or(UTF_8, |(_, encoding)| *encoding)
+}
+
+/// `line:column` of a byte, the column in characters of its encoding.
+fn place(file: &str, bytes: &[u8], offset: usize, encoding: &'static Encoding) -> String {
+    let start = line_start(bytes, offset);
+    let line = line_number(bytes, start);
+    let (prefix, _) = encoding.decode_without_bom_handling(&bytes[start..offset]);
+    format!("{file}:{line}:{}", prefix.chars().count() + 1)
+}
+
+/// The number of the line of a byte, from 1.
+fn line_number(bytes: &[u8], offset: usize) -> usize {
+    bytes[..offset].split(|&byte| byte == b'\n').count()
+}
+
+fn line_start(bytes: &[u8], offset: usize) -> usize {
+    bytes[..offset]
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |index| index + 1)
+}
+
+fn line_end(bytes: &[u8], offset: usize) -> usize {
+    bytes[offset..]
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .map_or(bytes.len(), |index| offset + index)
+}
+
+fn check_overlaps(file: &str, bytes: &[u8], edits: &[Resolved]) -> Result<(), EditError> {
+    for (index, a) in edits.iter().enumerate() {
+        for b in &edits[index + 1..] {
+            // Sorted by start: `a` starts first.
+            let overlap = match (a.span.is_empty(), b.span.is_empty()) {
+                (false, false) => b.span.start < a.span.end,
+                (false, true) => a.span.start < b.span.start && b.span.start < a.span.end,
+                (true, false) => false,
+                (true, true) => a.span.start == b.span.start,
+            };
+            if overlap {
+                let describe = |edit: &Resolved| {
+                    let (old, _) = edit
+                        .encoding
+                        .decode_without_bom_handling(&bytes[edit.span.clone()]);
+                    let (new, _) = edit.encoding.decode_without_bom_handling(&edit.bytes);
+                    format!(
+                        "{} `{old}` -> `{new}`",
+                        place(file, bytes, edit.span.start, edit.encoding)
+                    )
+                };
+                return Err(EditError::Overlap {
+                    file: file.to_owned(),
+                    first: describe(a),
+                    second: describe(b),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The bytes with the edits applied; the edits are sorted and do not overlap.
+fn splice(bytes: &[u8], edits: &[Resolved]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    for edit in edits {
+        out.extend_from_slice(&bytes[at..edit.span.start]);
+        out.extend_from_slice(&edit.bytes);
+        at = edit.span.end;
+    }
+    out.extend_from_slice(&bytes[at..]);
+    out
+}
+
+/// The lines that the edits touch, before and after, merged when they share a line.
+fn changed_lines(bytes: &[u8], edits: &[Resolved]) -> Vec<ChangedLine> {
+    let mut groups: Vec<(Range<usize>, Vec<&Resolved>)> = Vec::new();
+    for edit in edits {
+        let lines = line_start(bytes, edit.span.start)..line_end(bytes, edit.span.end);
+        match groups.last_mut() {
+            Some((range, members)) if lines.start <= range.end => {
+                range.end = range.end.max(lines.end);
+                members.push(edit);
+            }
+            _ => groups.push((lines, vec![edit])),
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(|(range, members)| {
+            let encoding = members.first()?.encoding;
+            let mut new = Vec::new();
+            let mut at = range.start;
+            for edit in &members {
+                new.extend_from_slice(&bytes[at..edit.span.start]);
+                new.extend_from_slice(&edit.bytes);
+                at = edit.span.end;
+            }
+            new.extend_from_slice(&bytes[at..range.end]);
+            let decode = |slice: &[u8]| {
+                let (text, _) = encoding.decode_without_bom_handling(slice);
+                text.trim_end_matches(['\r', '\n']).to_owned()
+            };
+            let old = decode(&bytes[range.clone()]);
+            let new = decode(&new);
+            (old != new).then(|| ChangedLine {
+                line: line_number(bytes, range.start),
+                old,
+                new,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Resolved, check_overlaps, quote, splice};
+    use encoding_rs::UTF_8;
+    use proptest::prelude::*;
+
+    fn edit(start: usize, end: usize, text: &str) -> Resolved {
+        Resolved {
+            span: start..end,
+            bytes: text.as_bytes().to_vec(),
+            encoding: UTF_8,
+        }
+    }
+
+    #[test]
+    fn quotes_as_therion_reads() {
+        assert_eq!(quote("a.th"), "a.th");
+        assert_eq!(quote("my cave.th"), "\"my cave.th\"");
+        assert_eq!(quote("a\"b"), "\"a\"\"b\"");
+        assert_eq!(quote("#x"), "\"#x\"");
+        assert_eq!(quote(""), "\"\"");
+    }
+
+    #[test]
+    fn refuses_overlaps_and_cites_both() {
+        let bytes = b"equate 1@a 2@b\n";
+        let ok = [edit(7, 10, "x"), edit(10, 10, " "), edit(11, 14, "y")];
+        assert!(check_overlaps("f", bytes, &ok).is_ok());
+        let error = check_overlaps("f", bytes, &[edit(7, 10, "x"), edit(9, 12, "y")]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "overlapping edits in f: f:1:8 `1@a` -> `x` and f:1:10 `a 2` -> `y`"
+        );
+        assert!(check_overlaps("f", bytes, &[edit(7, 10, "x"), edit(8, 8, "y")]).is_err());
+        assert!(check_overlaps("f", bytes, &[edit(8, 8, "x"), edit(8, 8, "y")]).is_err());
+    }
+
+    proptest! {
+        /// Edits that write back the bytes they replace leave the file unchanged; other edits
+        /// change exactly their ranges.
+        #[test]
+        fn splices_exactly_the_ranges(
+            text in "[ -~\n]{0,200}",
+            cuts in proptest::collection::vec(0usize..200, 0..12),
+        ) {
+            let bytes = text.as_bytes();
+            let mut cuts: Vec<usize> = cuts.into_iter().map(|cut| cut.min(bytes.len())).collect();
+            cuts.sort_unstable();
+            cuts.dedup();
+            let same: Vec<Resolved> = cuts
+                .chunks(2)
+                .filter(|pair| pair.len() == 2)
+                .map(|pair| edit(pair[0], pair[1], &text[pair[0]..pair[1]]))
+                .collect();
+            prop_assert!(check_overlaps("f", bytes, &same).is_ok());
+            prop_assert_eq!(splice(bytes, &same), bytes.to_vec());
+            let marked: Vec<Resolved> = same
+                .iter()
+                .map(|same| edit(same.span.start, same.span.end, "<>"))
+                .collect();
+            let mut expected = Vec::new();
+            let mut at = 0;
+            for edit in &marked {
+                expected.extend_from_slice(&bytes[at..edit.span.start]);
+                expected.extend_from_slice(b"<>");
+                at = edit.span.end;
+            }
+            expected.extend_from_slice(&bytes[at..]);
+            prop_assert_eq!(splice(bytes, &marked), expected);
+        }
+    }
+}

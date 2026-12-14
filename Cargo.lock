@@ -958,6 +958,8 @@ version = "0.1.0"
 name = "thkit-visit"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
+ "proptest",
  "thiserror",
  "thkit-parser",
  "thkit-testkit",

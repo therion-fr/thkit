@@ -1,5 +1,7 @@
 //! The traversals and the inventory on a small project.
 
+#![allow(clippy::unwrap_used, reason = "tests fail loudly")]
+
 use thkit_parser::SurveyNode;
 use thkit_testkit::TempTree;
 use thkit_visit::{Corpus, Inventory, Visitor, walk_surveys};

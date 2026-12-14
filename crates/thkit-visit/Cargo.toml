@@ -12,10 +12,12 @@ categories.workspace = true
 keywords.workspace = true
 
 [dependencies]
+encoding_rs.workspace = true
 thiserror.workspace = true
 thkit-parser.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 thkit-testkit.workspace = true
 
 [lints]
