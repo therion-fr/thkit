@@ -78,10 +78,14 @@ défaut. Pour les lancer :
 
 1. Construire l'image : `just image`. Elle porte Therion 6.4.1 sous l'étiquette `thkit:local`.
 2. Télécharger les exemples de Therion : `just samples`.
-3. Lancer les tests sur les exemples :
-   `cargo nextest run -p thkit-visit --run-ignored only -E 'test(/keeps/)'`.
-4. Pour les essais sur les clones SCASSE, donner le dossier des clones :
-   `THKIT_SCASSE=~/src/archive.cds74.org/SCASSE cargo nextest run -p thkit-visit --run-ignored only`.
+3. Lancer les tests sur les exemples (première commande ci-dessous).
+4. Pour les essais sur les clones SCASSE, donner le dossier des clones dans `THKIT_SCASSE`
+   (deuxième commande).
+
+```sh
+cargo nextest run -p thkit-visit --run-ignored only -E 'test(/keeps/)'
+THKIT_SCASSE=~/src/archive.cds74.org/SCASSE cargo nextest run -p thkit-visit --run-ignored only
+```
 
 `THKIT_THERION` choisit un autre Therion : `docker:<image>` ou le chemin d'un programme.
 
