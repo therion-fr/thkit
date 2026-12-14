@@ -1,20 +1,28 @@
-//! Parser of Therion projects.
+//! Lossless parser of Therion projects.
 //!
-//! For now the crate holds a minimal reader (issue #2): it follows `input`, `source`, `encoding`
-//! and `export` the way Therion 6.4.1 does, and gives the files that a `thconfig` reaches, the
-//! inclusions that it cannot find, the reverse graph from files to projects, and the exports.
-//! The structural parser of issue #5 replaces the reader with the same results. The rules are
-//! those of `docs/specs/spec-outil-socle.md` (S-01 to S-18).
+//! - [`tree`]: the lossless tree of a file, written back byte for byte, with its blocks, typed
+//!   commands, positions and diagnostics (`docs/specs/spec-parseur.md`, rules P-01 to P-19).
+//! - [`project`]: the loading of a project from its `thconfig`: files reached, inclusions not
+//!   found, exports, survey tree, occurrences of names and paths (rules S-06 to S-18 of
+//!   `docs/specs/spec-outil-socle.md`, P-20 to P-22).
+//! - [`repository`]: the projects of a repository and the reverse graph from files to projects.
 
 pub mod export;
+pub mod lex;
+pub mod lines;
+pub mod occurrences;
 pub mod paths;
 pub mod project;
 pub mod repository;
 pub mod text;
+pub mod tree;
+pub mod typed;
 
 pub use export::{Export, ExportKind};
+pub use occurrences::{Occurrence, OccurrenceKind};
 pub use project::{
-    Diagnostic, FileRole, MissingInclude, Project, ProjectFile, ReadError, read_project,
+    Diagnostic, FileRole, LoadedProject, MissingInclude, Project, ProjectCache, ProjectFile,
+    ReadError, SurveyNode, load_project, read_project, read_project_cached,
 };
 pub use repository::{
     Repository, ReverseGraph, ScanError, declares_a_source, is_backup_name, is_thconfig_name,

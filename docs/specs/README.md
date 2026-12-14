@@ -8,3 +8,4 @@ porte un identifiant stable.
 | Spécification | Objet |
 |---|---|
 | [spec-outil-socle.md](spec-outil-socle.md) | Socle de l'outil (#2) : lecture d'un projet Therion, configuration, clients, issue de suivi |
+| [spec-parseur.md](spec-parseur.md) | Parseur Therion structurel et sans perte (#5) : lexique, blocs, commandes typées, arbre, réécriture |

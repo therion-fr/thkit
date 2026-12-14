@@ -6,8 +6,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list --unsorted
 
-# Every CI check (format, clippy, hygiene, Markdown width, docs, tests).
-check: fmt-check clippy hygiene md-width docs test
+# Every CI check (format, clippy, hygiene, Markdown width, docs, tests, parser campaign).
+check: fmt-check clippy hygiene md-width docs test samples
 
 # Format the code.
 fmt:
@@ -36,6 +36,12 @@ md-width:
 test *args:
     cargo nextest run --workspace --all-features --locked --no-tests=pass {{args}}
     cargo test --doc --workspace --all-features --locked
+
+# Parser campaign on the samples of Therion (downloaded once into target/therion): every file
+# is written back unchanged, without any error diagnostic.
+samples:
+    tools/therion-samples.sh target/therion
+    cargo xtask parse-check target/therion/samples --strict
 
 # Code coverage; `just cov --open` opens the HTML report.
 cov *args:

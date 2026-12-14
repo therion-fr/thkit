@@ -1,15 +1,22 @@
-//! Minimal reader of a Therion project: the files that a `thconfig` reaches, the inclusions that
-//! it cannot find, and its exports (rules S-06 to S-15).
+//! Loading of a Therion project: the files that a `thconfig` reaches, the inclusions that it
+//! cannot find, its exports (rules S-06 to S-15), the tree of its surveys and the occurrences of
+//! its names and paths (rules P-20 to P-22).
 //!
-//! The reader follows only `encoding`, `input`, `source` and `export`. The structural parser of
-//! issue #5 replaces it in this crate, with the same results.
+//! Every file is parsed into its lossless tree ([`crate::tree`]); the project follows the
+//! inclusions on the trees. In a data file, `input` and `encoding` count everywhere, as `thinput`
+//! reads them before any block.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::export::{Export, parse_export};
+use crate::occurrences::{Occurrence, occurrences};
 use crate::paths::normalize;
-use crate::text::{LineReader, split_args, split_word};
+use crate::text::{CommandParts, command_parts};
+use crate::tree::{
+    Block, BlockKind, Command, FileKind, LineKind, Node, Position, SourceFile, Typed, parse,
+};
 
 /// Suffixes that Therion tries on the name of a data file (`thdatareader.cxx`).
 const DATA_SUFFIXES: [&str; 3] = ["", ".th", ".th2"];
@@ -62,6 +69,19 @@ pub struct Diagnostic {
     pub message: String,
 }
 
+/// A `survey` of the project, with the surveys that it holds (rule P-22).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurveyNode {
+    /// Name of the survey.
+    pub id: String,
+    /// File that defines it.
+    pub file: PathBuf,
+    /// Where the name stands.
+    pub position: Position,
+    /// The surveys inside it, in the order of reading.
+    pub children: Vec<SurveyNode>,
+}
+
 /// What a `thconfig` reaches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
@@ -81,6 +101,12 @@ pub struct Project {
     pub diagnostics: Vec<Diagnostic>,
     /// Number of `source` commands of the configuration, blocks included.
     pub sources: usize,
+    /// The top-level surveys of the project, with their tree. A file read twice gives its
+    /// surveys under its first inclusion only.
+    pub surveys: Vec<SurveyNode>,
+    /// Occurrences of names and paths in the configuration and data files: file by file, in the
+    /// order of the first reading of each file, then in the order of the file.
+    pub occurrences: Vec<Occurrence>,
 }
 
 impl Project {
@@ -91,6 +117,15 @@ impl Project {
             .filter(|file| file.role == FileRole::Config && file.path != self.thconfig)
             .map(|file| file.path.as_path())
     }
+}
+
+/// A project with the trees of its configuration and data files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedProject {
+    /// The project.
+    pub project: Project,
+    /// The tree of each configuration and data file, in the order of reading.
+    pub trees: Vec<SourceFile>,
 }
 
 /// Error of [`read_project`].
@@ -106,13 +141,125 @@ pub enum ReadError {
     },
 }
 
-/// Reads the project of a `thconfig`. Therion runs in the folder of the `thconfig` (rule S-11).
+/// Reads the project of a `thconfig`, without the trees of its files. Therion runs in the folder
+/// of the `thconfig` (rule S-11).
 ///
 /// # Errors
 ///
 /// [`ReadError::Io`] if the `thconfig` itself cannot be read. A missing included file is not an
 /// error: it goes to [`Project::missing`].
 pub fn read_project(thconfig: &Path) -> Result<Project, ReadError> {
+    read_project_cached(thconfig, &mut ProjectCache::default())
+}
+
+/// [`read_project`], with a cache of the data files that several projects share: a repository
+/// scan parses each data file once.
+///
+/// # Errors
+///
+/// See [`read_project`].
+pub fn read_project_cached(
+    thconfig: &Path,
+    cache: &mut ProjectCache,
+) -> Result<Project, ReadError> {
+    load(thconfig, cache, false).map(|loaded| loaded.project)
+}
+
+/// Loads the project of a `thconfig`, with the tree of each configuration and data file that it
+/// reads.
+///
+/// # Errors
+///
+/// See [`read_project`].
+pub fn load_project(thconfig: &Path) -> Result<LoadedProject, ReadError> {
+    load(thconfig, &mut ProjectCache::default(), true)
+}
+
+/// What the loading of a project keeps of each data file, for the next projects that read it.
+#[derive(Debug, Default)]
+pub struct ProjectCache {
+    summaries: HashMap<PathBuf, Rc<DataSummary>>,
+}
+
+/// What the loader needs of a data file: it depends only on the bytes of the file.
+#[derive(Debug)]
+struct DataSummary {
+    events: Vec<Event>,
+    occurrences: Vec<Occurrence>,
+}
+
+/// A step of the reading of data lines, in the order of the file.
+#[derive(Debug, Clone)]
+enum Event {
+    /// `input`, `import` or `encoding`, with its arguments and its last physical line.
+    Read {
+        name: String,
+        args: Vec<String>,
+        line: usize,
+    },
+    /// The start of a `survey` block.
+    SurveyStart { id: String, position: Position },
+    /// The end of that block.
+    SurveyEnd,
+}
+
+/// The commands that the loader reads (`input`, `import`, `encoding`) and the `survey` blocks of
+/// data nodes, in order. A line of layout code counts too: `thinput` reads it first.
+fn summarize(nodes: &[Node], events: &mut Vec<Event>) {
+    for node in nodes {
+        match node {
+            Node::Line(line) => {
+                if line.kind == LineKind::Code
+                    && let Some(CommandParts { name, args }) = command_parts(&line.line.text)
+                {
+                    let args = args.into_iter().map(|(arg, _)| arg).collect();
+                    push_read(events, &name.0, args, line.line.last);
+                }
+            }
+            Node::Command(command) => push_command(events, command),
+            Node::Block(block) => {
+                push_command(events, &block.open);
+                let survey = match block.open.typed {
+                    Typed::Survey { id } => block.open.arg(id),
+                    _ => None,
+                };
+                if let Some(name) = survey {
+                    events.push(Event::SurveyStart {
+                        id: name.text.clone(),
+                        position: name.position,
+                    });
+                }
+                summarize(&block.nodes, events);
+                if survey.is_some() {
+                    events.push(Event::SurveyEnd);
+                }
+            }
+        }
+    }
+}
+
+fn push_command(events: &mut Vec<Event>, command: &Command) {
+    if matches!(command.name.as_str(), "input" | "import" | "encoding") {
+        let args = command.args.iter().map(|arg| arg.text.clone()).collect();
+        push_read(events, &command.name, args, command.line.last);
+    }
+}
+
+fn push_read(events: &mut Vec<Event>, name: &str, args: Vec<String>, line: usize) {
+    if matches!(name, "input" | "import" | "encoding") {
+        events.push(Event::Read {
+            name: name.to_owned(),
+            args,
+            line,
+        });
+    }
+}
+
+fn load(
+    thconfig: &Path,
+    cache: &mut ProjectCache,
+    keep_trees: bool,
+) -> Result<LoadedProject, ReadError> {
     let thconfig = normalize(thconfig);
     let bytes = std::fs::read(&thconfig).map_err(|source| ReadError::Io {
         path: thconfig.clone(),
@@ -121,7 +268,9 @@ pub fn read_project(thconfig: &Path) -> Result<Project, ReadError> {
     let base = thconfig
         .parent()
         .map_or_else(PathBuf::new, Path::to_path_buf);
-    let mut reader = Reader {
+    let mut loader = Loader {
+        cache,
+        keep_trees,
         base,
         project: Project {
             thconfig: thconfig.clone(),
@@ -131,19 +280,27 @@ pub fn read_project(thconfig: &Path) -> Result<Project, ReadError> {
             exports: Vec::new(),
             diagnostics: Vec::new(),
             sources: 0,
+            surveys: Vec::new(),
+            occurrences: Vec::new(),
         },
         seen: HashSet::new(),
         sources: Vec::new(),
         search_path: Vec::new(),
+        surveys: Vec::new(),
+        trees: Vec::new(),
     };
-    let init = reader.base.join("therion.ini");
+    let init = loader.base.join("therion.ini");
     if init.is_file() {
-        reader.add_file(&init, FileRole::Init);
+        loader.add_file(&init, FileRole::Init);
     }
     let mut stack = Vec::new();
-    reader.config_file(&thconfig, &bytes, &mut stack);
-    reader.data_sources();
-    Ok(reader.project)
+    loader.config_file(&thconfig, bytes, &mut stack);
+    loader.data_sources();
+    loader.project.surveys = survey_tree(&loader.surveys, None);
+    Ok(LoadedProject {
+        project: loader.project,
+        trees: loader.trees,
+    })
 }
 
 /// A data source of the configuration, in the order of the configuration.
@@ -154,39 +311,61 @@ enum Source {
         file: PathBuf,
         line: usize,
     },
-    /// An `input` inside a `source` … `endsource` block of a configuration file.
-    BlockInput {
-        name: String,
-        file: PathBuf,
-        line: usize,
-    },
-    /// An `import` inside a `source` … `endsource` block of a configuration file.
-    BlockImport {
-        name: String,
-        file: PathBuf,
-        line: usize,
-    },
+    /// A `source` … `endsource` block of a configuration file: data lines.
+    Block { file: PathBuf, events: Vec<Event> },
 }
 
-/// Block of a configuration file (rule S-09).
-enum Block {
-    /// Outside any block: Therion reads every command.
-    None,
-    /// `source` … `endsource`: data lines.
-    Source,
-    /// `layout`, `lookup`, `comment`: Therion reads only the end word.
-    Other(&'static str),
+/// A survey, before the tree is built: its parent is an index in the same list.
+struct FlatSurvey {
+    id: String,
+    file: PathBuf,
+    position: Position,
+    parent: Option<usize>,
 }
 
-struct Reader {
+fn survey_tree(surveys: &[FlatSurvey], parent: Option<usize>) -> Vec<SurveyNode> {
+    surveys
+        .iter()
+        .enumerate()
+        .filter(|(_, survey)| survey.parent == parent)
+        .map(|(index, survey)| SurveyNode {
+            id: survey.id.clone(),
+            file: survey.file.clone(),
+            position: survey.position,
+            children: survey_tree(surveys, Some(index)),
+        })
+        .collect()
+}
+
+/// A command as the loader reads it: its name, its arguments and its last physical line, which
+/// Therion reports.
+struct Read<'a> {
+    name: &'a str,
+    args: Vec<&'a str>,
+    line: usize,
+}
+
+/// `Yes` when the diagnostics of the nodes are already noted: a `source` block of a
+/// configuration file gives them in the order of the configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quiet {
+    Yes,
+    No,
+}
+
+struct Loader<'c> {
+    cache: &'c mut ProjectCache,
+    keep_trees: bool,
     base: PathBuf,
     project: Project,
     seen: HashSet<(PathBuf, FileRole)>,
     sources: Vec<Source>,
     search_path: Vec<PathBuf>,
+    surveys: Vec<FlatSurvey>,
+    trees: Vec<SourceFile>,
 }
 
-impl Reader {
+impl Loader<'_> {
     fn add_file(&mut self, path: &Path, role: FileRole) {
         if self.seen.insert((path.to_path_buf(), role)) {
             self.project.files.push(ProjectFile {
@@ -205,110 +384,139 @@ impl Reader {
     }
 
     /// Reads a configuration file whose bytes are already loaded.
-    fn config_file(&mut self, path: &Path, bytes: &[u8], stack: &mut Vec<PathBuf>) {
+    fn config_file(&mut self, path: &Path, bytes: Vec<u8>, stack: &mut Vec<PathBuf>) {
         self.add_file(path, FileRole::Config);
         stack.push(path.to_path_buf());
+        let tree = parse(path, bytes, FileKind::Config);
+        // The tree and the occurrences of the file come before those of the files it loads.
+        self.project.occurrences.extend(occurrences(&tree));
+        let slot = self.trees.len();
         let folder = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-        let mut lines = LineReader::new(bytes);
-        let mut block = Block::None;
-        while let Some(line) = lines.next() {
-            let (command, rest) = split_word(&line.text);
-            if let Block::Other(end) = block {
-                if command == end {
-                    block = Block::None;
+        for node in &tree.nodes {
+            match node {
+                Node::Line(_) => {}
+                Node::Command(command) => {
+                    let read = Read {
+                        name: &command.name,
+                        args: command.args.iter().map(|arg| arg.text.as_str()).collect(),
+                        line: command.line.last,
+                    };
+                    self.config_command(path, &folder, &read, stack);
                 }
-                continue;
+                Node::Block(block) => self.config_block(path, block),
             }
-            if command.starts_with('#') {
-                continue;
-            }
-            let args = split_args(rest);
-            match (command, &block) {
-                ("encoding", _) => self.encoding(&mut lines, path, line.number, &args),
-                ("endsource", Block::Source) => block = Block::None,
-                ("import", Block::Source) => {
-                    if let Some(name) = args.first() {
-                        self.sources.push(Source::BlockImport {
-                            name: name.clone(),
-                            file: path.to_path_buf(),
-                            line: line.number,
-                        });
-                    }
-                }
-                ("input", Block::Source) => {
-                    if let Some(name) = self.one_name(path, line.number, "input", &args) {
-                        self.sources.push(Source::BlockInput {
-                            name,
-                            file: path.to_path_buf(),
-                            line: line.number,
-                        });
-                    }
-                }
-                ("input", Block::None) => {
-                    if let Some(name) = self.one_name(path, line.number, "input", &args) {
-                        self.config_input(path, line.number, &folder, &name, stack);
-                    }
-                }
-                ("source", Block::None) if args.is_empty() => {
-                    self.project.sources += 1;
-                    block = Block::Source;
-                }
-                ("source", Block::None) => {
-                    self.project.sources += 1;
-                    if let Some(name) = self.one_name(path, line.number, "source", &args) {
-                        self.sources.push(Source::File {
-                            name,
-                            file: path.to_path_buf(),
-                            line: line.number,
-                        });
-                        if !self.search_path.contains(&folder) {
-                            self.search_path.push(folder.clone());
-                        }
-                    }
-                }
-                ("export", Block::None) => {
-                    match parse_export(&args, &self.base, path, line.number) {
-                        Ok(export) => self.project.exports.push(export),
-                        Err(error) => self.diagnostic(path, line.number, error.to_string()),
-                    }
-                }
-                ("layout", Block::None) => block = Block::Other("endlayout"),
-                ("lookup", Block::None) => block = Block::Other("endlookup"),
-                ("comment", Block::None) => block = Block::Other("endcomment"),
-                _ => {}
-            }
-        }
-        match block {
-            Block::None => {}
-            Block::Source => self.diagnostic(path, 0, "`endsource` is missing".to_owned()),
-            Block::Other(end) => self.diagnostic(path, 0, format!("`{end}` is missing")),
         }
         stack.pop();
-    }
-
-    fn encoding(&mut self, lines: &mut LineReader<'_>, path: &Path, line: usize, args: &[String]) {
-        match args {
-            [name] if lines.set_encoding(name) => {}
-            [name] => {
-                // Therion goes back to UTF-8 (`thinput.cxx`, rule S-05).
-                lines.set_encoding("utf-8");
-                self.diagnostic(path, line, format!("unknown encoding `{name}`"));
-            }
-            _ => self.diagnostic(path, line, "`encoding` expects one name".to_owned()),
+        if self.keep_trees {
+            self.trees.insert(slot, tree);
         }
     }
 
-    fn one_name(
+    fn config_command(
         &mut self,
         path: &Path,
-        line: usize,
-        command: &str,
-        args: &[String],
-    ) -> Option<String> {
-        if let [name] = args {
-            Some(name.clone())
+        folder: &Path,
+        read: &Read<'_>,
+        stack: &mut Vec<PathBuf>,
+    ) {
+        match read.name {
+            "encoding" => self.encoding(path, read),
+            "input" => {
+                if let Some(name) = self.one_name(path, read) {
+                    self.config_input(path, read.line, folder, &name, stack);
+                }
+            }
+            "source" => {
+                self.project.sources += 1;
+                if let Some(name) = self.one_name(path, read) {
+                    self.sources.push(Source::File {
+                        name,
+                        file: path.to_path_buf(),
+                        line: read.line,
+                    });
+                    if !self.search_path.iter().any(|known| known == folder) {
+                        self.search_path.push(folder.to_path_buf());
+                    }
+                }
+            }
+            "export" => {
+                let args: Vec<String> = read.args.iter().map(|arg| (*arg).to_owned()).collect();
+                match parse_export(&args, &self.base, path, read.line) {
+                    Ok(export) => self.project.exports.push(export),
+                    Err(error) => self.diagnostic(path, read.line, error.to_string()),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A block of a configuration file (rule S-09): a `source` block holds data lines; Therion
+    /// reads only the end word of the others.
+    fn config_block(&mut self, path: &Path, block: &Block) {
+        if block.kind == BlockKind::Source {
+            self.project.sources += 1;
+            self.source_block(path, &block.nodes);
+            let mut events = Vec::new();
+            summarize(&block.nodes, &mut events);
+            self.sources.push(Source::Block {
+                file: path.to_path_buf(),
+                events,
+            });
+        }
+        if block.close.is_none() {
+            let end = block.kind.end_words()[0];
+            self.diagnostic(path, 0, format!("`{end}` is missing"));
+        }
+    }
+
+    /// The diagnostics of a `source` block, in the order of the configuration; its data lines are
+    /// read with the other sources.
+    fn source_block(&mut self, path: &Path, nodes: &[Node]) {
+        for node in nodes {
+            match node {
+                Node::Line(_) => {}
+                Node::Command(command) => self.source_line(path, command),
+                Node::Block(block) => {
+                    self.source_line(path, &block.open);
+                    self.source_block(path, &block.nodes);
+                    if let Some(close) = &block.close {
+                        self.source_line(path, close);
+                    }
+                }
+            }
+        }
+    }
+
+    fn source_line(&mut self, path: &Path, command: &Command) {
+        let read = Read {
+            name: &command.name,
+            args: command.args.iter().map(|arg| arg.text.as_str()).collect(),
+            line: command.line.last,
+        };
+        match read.name {
+            "encoding" => self.encoding(path, &read),
+            "input" => {
+                self.one_name(path, &read);
+            }
+            _ => {}
+        }
+    }
+
+    /// The diagnostics of `encoding`; the tree has already changed the encoding (rule S-05).
+    fn encoding(&mut self, path: &Path, read: &Read<'_>) {
+        match read.args.as_slice() {
+            [name] if crate::text::encoding_from_therion_name(name).is_some() => {}
+            [name] => self.diagnostic(path, read.line, format!("unknown encoding `{name}`")),
+            _ => self.diagnostic(path, read.line, "`encoding` expects one name".to_owned()),
+        }
+    }
+
+    fn one_name(&mut self, path: &Path, read: &Read<'_>) -> Option<String> {
+        if let [name] = read.args.as_slice() {
+            Some((*name).to_owned())
         } else {
-            self.diagnostic(path, line, format!("`{command}` expects one file name"));
+            let message = format!("`{}` expects one file name", read.name);
+            self.diagnostic(path, read.line, message);
             None
         }
     }
@@ -334,7 +542,7 @@ impl Reader {
             return;
         }
         match std::fs::read(&found) {
-            Ok(bytes) => self.config_file(&found, &bytes, stack),
+            Ok(bytes) => self.config_file(&found, bytes, stack),
             Err(error) => {
                 self.diagnostic(path, line, format!("cannot read `{name}`: {error}"));
             }
@@ -346,84 +554,149 @@ impl Reader {
     fn data_sources(&mut self) {
         let sources = std::mem::take(&mut self.sources);
         for source in sources {
-            let (name, file, line, first) = match source {
-                Source::File { name, file, line } => (name, file, line, self.base.clone()),
-                Source::BlockInput { name, file, line } => {
-                    let folder = file.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-                    (name, file, line, folder)
-                }
-                Source::BlockImport { name, file, line } => {
-                    self.import(&file, line, &name);
+            let (name, file, line) = match source {
+                Source::File { name, file, line } => (name, file, line),
+                Source::Block { file, events } => {
+                    let mut stack = Vec::new();
+                    self.data_events(&file, &events, &mut stack, None, Quiet::Yes);
                     continue;
                 }
             };
-            let mut folders = vec![first];
+            let mut folders = vec![self.base.clone()];
             folders.extend(self.search_path.iter().cloned());
             if let Some(found) = self.resolve(&file, line, &name, &folders, &DATA_SUFFIXES) {
                 let mut stack = Vec::new();
-                self.data_file(&found, &mut stack, &file, line);
+                self.data_file(&found, &mut stack, &file, line, None);
             }
         }
     }
 
-    fn data_file(&mut self, path: &Path, stack: &mut Vec<PathBuf>, from: &Path, from_line: usize) {
+    fn data_file(
+        &mut self,
+        path: &Path,
+        stack: &mut Vec<PathBuf>,
+        from: &Path,
+        from_line: usize,
+        parent: Option<usize>,
+    ) {
         // Read once: the files that a data file reaches do not depend on who includes it.
         if self.seen.contains(&(path.to_path_buf(), FileRole::Data)) {
             return;
         }
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.diagnostic(
-                    from,
-                    from_line,
-                    format!("cannot read {}: {error}", path.display()),
-                );
-                return;
+        let summary = if let Some(summary) = self.cache.summaries.get(path) {
+            Rc::clone(summary)
+        } else {
+            let bytes = match std::fs::read(path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.diagnostic(
+                        from,
+                        from_line,
+                        format!("cannot read {}: {error}", path.display()),
+                    );
+                    return;
+                }
+            };
+            let tree = parse(path, bytes, FileKind::Data);
+            let mut events = Vec::new();
+            summarize(&tree.nodes, &mut events);
+            let summary = Rc::new(DataSummary {
+                events,
+                occurrences: occurrences(&tree),
+            });
+            if self.keep_trees {
+                self.trees.push(tree);
             }
+            self.cache
+                .summaries
+                .insert(path.to_path_buf(), Rc::clone(&summary));
+            summary
         };
         self.add_file(path, FileRole::Data);
+        // The occurrences of the file come before those of the files it loads.
+        self.project
+            .occurrences
+            .extend(summary.occurrences.iter().cloned());
         stack.push(path.to_path_buf());
-        let folder = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-        let mut lines = LineReader::new(&bytes);
-        while let Some(line) = lines.next() {
-            let (command, rest) = split_word(&line.text);
-            match command {
-                "encoding" => {
-                    let args = split_args(rest);
-                    self.encoding(&mut lines, path, line.number, &args);
-                }
-                "import" => {
-                    if let Some(name) = split_args(rest).first() {
-                        self.import(path, line.number, name);
-                    }
-                }
-                "input" => {
-                    let args = split_args(rest);
-                    let Some(name) = self.one_name(path, line.number, "input", &args) else {
-                        continue;
+        self.data_events(path, &summary.events, stack, parent, Quiet::No);
+        stack.pop();
+    }
+
+    fn data_events(
+        &mut self,
+        path: &Path,
+        events: &[Event],
+        stack: &mut Vec<PathBuf>,
+        parent: Option<usize>,
+        quiet: Quiet,
+    ) {
+        let mut parents = vec![parent];
+        for event in events {
+            let current = parents.last().copied().flatten();
+            match event {
+                Event::Read { name, args, line } => {
+                    let read = Read {
+                        name,
+                        args: args.iter().map(String::as_str).collect(),
+                        line: *line,
                     };
-                    let mut folders = vec![folder.clone()];
-                    folders.extend(self.search_path.iter().cloned());
-                    let Some(found) =
-                        self.resolve(path, line.number, &name, &folders, &DATA_SUFFIXES)
-                    else {
-                        continue;
-                    };
-                    if stack.contains(&found) {
-                        self.diagnostic(
-                            path,
-                            line.number,
-                            format!("recursive inclusion of `{name}`"),
-                        );
-                    } else {
-                        self.data_file(&found, stack, path, line.number);
-                    }
+                    self.data_command(path, &read, stack, current, quiet);
                 }
-                _ => {}
+                Event::SurveyStart { id, position } => {
+                    self.surveys.push(FlatSurvey {
+                        id: id.clone(),
+                        file: path.to_path_buf(),
+                        position: *position,
+                        parent: current,
+                    });
+                    parents.push(Some(self.surveys.len() - 1));
+                }
+                Event::SurveyEnd => {
+                    parents.pop();
+                }
             }
         }
-        stack.pop();
+    }
+
+    fn data_command(
+        &mut self,
+        path: &Path,
+        read: &Read<'_>,
+        stack: &mut Vec<PathBuf>,
+        parent: Option<usize>,
+        quiet: Quiet,
+    ) {
+        match read.name {
+            "encoding" if quiet == Quiet::No => self.encoding(path, read),
+            "import" => {
+                if let Some(name) = read.args.first() {
+                    self.import(path, read.line, name);
+                }
+            }
+            "input" => {
+                let name = match (quiet, read.args.as_slice()) {
+                    (Quiet::Yes, [name]) => (*name).to_owned(),
+                    (Quiet::Yes, _) => return,
+                    (Quiet::No, _) => match self.one_name(path, read) {
+                        Some(name) => name,
+                        None => return,
+                    },
+                };
+                let folder = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+                let mut folders = vec![folder];
+                folders.extend(self.search_path.iter().cloned());
+                let Some(found) = self.resolve(path, read.line, &name, &folders, &DATA_SUFFIXES)
+                else {
+                    return;
+                };
+                if stack.contains(&found) {
+                    self.diagnostic(path, read.line, format!("recursive inclusion of `{name}`"));
+                } else {
+                    self.data_file(&found, stack, path, read.line, parent);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// `import <name>`: a file relative to the folder of the file that holds the command
@@ -476,8 +749,9 @@ impl Reader {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "tests fail loudly")]
 
-    use super::{FileRole, read_project};
+    use super::{FileRole, ProjectCache, load_project, read_project, read_project_cached};
     use crate::export::ExportKind;
+    use crate::occurrences::OccurrenceKind;
     use std::path::{Path, PathBuf};
 
     /// A temporary tree of files, removed on drop.
@@ -749,5 +1023,210 @@ mod tests {
                 .to_string()
                 .starts_with("cannot read /nonexistent/thconfig")
         );
+    }
+
+    /// The names of a survey tree, with their depth, in the order of reading.
+    fn survey_names(nodes: &[super::SurveyNode], depth: usize, out: &mut Vec<String>) {
+        for node in nodes {
+            out.push(format!("{}{}", "  ".repeat(depth), node.id));
+            survey_names(&node.children, depth + 1, out);
+        }
+    }
+
+    #[test]
+    fn builds_the_survey_tree_across_files() {
+        let tree = Tree::new(
+            "surveys",
+            &[
+                (
+                    "thconfig",
+                    "source main.th
+source
+  survey inline
+    input part
+  endsurvey
+\
+                     endsource
+source other.th
+",
+                ),
+                (
+                    "main.th",
+                    "survey main
+  survey a
+  endsurvey
+  input sub/b.th
+endsurvey
+",
+                ),
+                (
+                    "sub/b.th",
+                    "survey b
+  centreline
+  endcentreline
+endsurvey
+",
+                ),
+                (
+                    "part.th",
+                    "survey part
+endsurvey
+",
+                ),
+                (
+                    "other.th",
+                    "survey other
+endsurvey
+",
+                ),
+            ],
+        );
+        let project = read_project(&tree.path("thconfig")).unwrap();
+        let mut names = Vec::new();
+        survey_names(&project.surveys, 0, &mut names);
+        assert_eq!(names, ["main", "  a", "  b", "inline", "  part", "other"]);
+        let b = &project.surveys[0].children[1];
+        assert_eq!(tree.relative([b.file.clone()]), ["sub/b.th"]);
+        assert_eq!((b.position.line, b.position.column), (1, 8));
+    }
+
+    #[test]
+    fn lists_the_occurrences_of_names_and_paths() {
+        let tree = Tree::new(
+            "occurrences",
+            &[
+                (
+                    "thconfig",
+                    "source cave.th
+select cave
+export map -o cave.pdf
+",
+                ),
+                (
+                    "cave.th",
+                    "survey cave -entrance 1
+  equate 1@a 2@b
+  scrap s1 -sketch s.jpg 0 0
+  \
+                     endscrap
+endsurvey
+",
+                ),
+            ],
+        );
+        let project = read_project(&tree.path("thconfig")).unwrap();
+        let found: Vec<(OccurrenceKind, &str)> = project
+            .occurrences
+            .iter()
+            .map(|occurrence| (occurrence.kind, occurrence.text.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (OccurrenceKind::Path, "cave.th"),
+                (OccurrenceKind::ObjectReference, "cave"),
+                (OccurrenceKind::Path, "cave.pdf"),
+                (OccurrenceKind::SurveyDefinition, "cave"),
+                (OccurrenceKind::StationReference, "1"),
+                (OccurrenceKind::StationReference, "1@a"),
+                (OccurrenceKind::StationReference, "2@b"),
+                (OccurrenceKind::ScrapDefinition, "s1"),
+                (OccurrenceKind::Path, "s.jpg"),
+            ]
+        );
+    }
+
+    #[test]
+    fn gives_the_occurrences_of_a_file_before_those_of_its_inputs() {
+        let tree = Tree::new(
+            "occurrence-order",
+            &[
+                ("thconfig", "source a.th\n"),
+                ("a.th", "survey a\n  input b\n  equate 1@b 2\nendsurvey\n"),
+                ("b.th", "survey b\nendsurvey\n"),
+            ],
+        );
+        let project = read_project(&tree.path("thconfig")).unwrap();
+        let found: Vec<&str> = project
+            .occurrences
+            .iter()
+            .map(|occurrence| occurrence.text.as_str())
+            .collect();
+        assert_eq!(found, ["a.th", "a", "b", "1@b", "2", "b"]);
+    }
+
+    #[test]
+    fn loads_the_trees_and_gives_the_same_project_with_a_cache() {
+        let tree = Tree::new(
+            "trees",
+            &[
+                (
+                    "thconfig",
+                    "source a.th
+",
+                ),
+                (
+                    "second/thconfig",
+                    "source ../a.th
+",
+                ),
+                (
+                    "a.th",
+                    "encoding latin1
+input b
+",
+                ),
+                (
+                    "b.th",
+                    "survey b
+endsurvey
+",
+                ),
+            ],
+        );
+        let loaded = load_project(&tree.path("thconfig")).unwrap();
+        let paths: Vec<_> = loaded.trees.iter().map(|file| file.path.clone()).collect();
+        assert_eq!(tree.relative(paths), ["thconfig", "a.th", "b.th"]);
+        for file in &loaded.trees {
+            assert_eq!(file.write(), std::fs::read(&file.path).unwrap());
+        }
+        assert_eq!(
+            loaded.project,
+            read_project(&tree.path("thconfig")).unwrap()
+        );
+
+        let mut cache = ProjectCache::default();
+        for thconfig in ["thconfig", "second/thconfig", "thconfig"] {
+            let cached = read_project_cached(&tree.path(thconfig), &mut cache).unwrap();
+            assert_eq!(cached, read_project(&tree.path(thconfig)).unwrap());
+        }
+    }
+
+    #[test]
+    fn follows_input_and_encoding_in_layout_code_of_a_data_file() {
+        let tree = Tree::new(
+            "layout-code",
+            &[
+                (
+                    "thconfig",
+                    "source a.th
+",
+                ),
+                (
+                    "a.th",
+                    "layout l
+  code metapost
+  input b
+  import c.3d
+endlayout
+",
+                ),
+                ("b.th", ""),
+                ("c.3d", ""),
+            ],
+        );
+        let project = read_project(&tree.path("thconfig")).unwrap();
+        let files: Vec<_> = project.files.iter().map(|file| file.path.clone()).collect();
+        assert_eq!(tree.relative(files), ["thconfig", "a.th", "b.th", "c.3d"]);
     }
 }

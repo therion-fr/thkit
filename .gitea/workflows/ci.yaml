@@ -103,7 +103,8 @@ jobs:
         run: typos
 
   test:
-    # Tests (nextest, with a JUnit report) and doctests.
+    # Tests (nextest, with a JUnit report), doctests, and the parser campaign on the samples of
+    # Therion (the archive is kept in target/therion, cached with target).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -130,3 +131,7 @@ jobs:
         run: cargo nextest run --workspace --all-features --locked --profile ci --no-tests=pass
       - name: Doctests
         run: cargo test --doc --workspace --all-features --locked
+      - name: Parser campaign on the samples of Therion
+        run: |
+          tools/therion-samples.sh target/therion
+          cargo xtask parse-check target/therion/samples --strict

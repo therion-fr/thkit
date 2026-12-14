@@ -5,6 +5,8 @@
 
 use encoding_rs::Encoding;
 
+use crate::lines::{RawLine, logical_lines};
+
 /// One logical line: physical lines joined by a trailing `\`, decoded with the encoding of the
 /// file at that point.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,11 +18,12 @@ pub struct LogicalLine {
 }
 
 /// Reads the logical lines of a file, one at a time, so that the caller can change the encoding
-/// between two lines (command `encoding`).
+/// between two lines (command `encoding`). Empty lines and a line that the end of the file cuts
+/// are skipped, as Therion skips them.
 #[derive(Debug)]
 pub struct LineReader<'a> {
-    rest: &'a [u8],
-    number: usize,
+    bytes: &'a [u8],
+    lines: std::vec::IntoIter<RawLine>,
     encoding: &'static Encoding,
 }
 
@@ -29,8 +32,8 @@ impl<'a> LineReader<'a> {
     #[must_use]
     pub fn new(bytes: &'a [u8]) -> Self {
         Self {
-            rest: bytes,
-            number: 0,
+            bytes,
+            lines: logical_lines(bytes).into_iter(),
             encoding: encoding_rs::UTF_8,
         }
     }
@@ -46,63 +49,38 @@ impl<'a> LineReader<'a> {
             None => false,
         }
     }
-
-    /// Next physical line, trimmed at the end as Therion trims it (rule S-01).
-    fn physical_line(&mut self) -> Option<&'a [u8]> {
-        if self.rest.is_empty() {
-            return None;
-        }
-        let (line, rest) = match self.rest.iter().position(|&byte| byte == b'\n') {
-            Some(end) => (&self.rest[..end], &self.rest[end + 1..]),
-            None => (self.rest, &self.rest[self.rest.len()..]),
-        };
-        self.rest = rest;
-        self.number += 1;
-        // Therion compares a signed `char` with 33 on x86-64: bytes 128 to 255 are negative, so
-        // they are trimmed like blanks.
-        let kept = line
-            .iter()
-            .rposition(|&byte| (33..128).contains(&byte))
-            .map_or(0, |last| last + 1);
-        Some(&line[..kept])
-    }
-
-    fn decode(&self, bytes: &[u8]) -> String {
-        let (text, _) = self.encoding.decode_without_bom_handling(bytes);
-        text.into_owned()
-    }
 }
 
 impl Iterator for LineReader<'_> {
     type Item = LogicalLine;
 
     fn next(&mut self) -> Option<LogicalLine> {
-        let mut joined: Option<Vec<u8>> = None;
         loop {
-            let Some(line) = self.physical_line() else {
-                // End of file inside a joined line: Therion drops it.
+            let line = self.lines.next()?;
+            if line.dropped {
                 return None;
-            };
-            if line.is_empty() && joined.is_none() {
+            }
+            if line.is_empty() && line.first == line.last {
                 continue;
             }
-            if let Some(head) = line.strip_suffix(b"\\") {
-                joined.get_or_insert_with(Vec::new).extend_from_slice(head);
-                continue;
-            }
-            let bytes = match joined {
-                Some(mut head) => {
-                    head.extend_from_slice(line);
-                    head
-                }
-                None => line.to_vec(),
-            };
             return Some(LogicalLine {
-                number: self.number,
-                text: self.decode(&bytes),
+                number: line.last,
+                text: decode_line(self.bytes, &line, self.encoding),
             });
         }
     }
+}
+
+/// The text of a logical line: its segments decoded one by one with `encoding`.
+#[must_use]
+pub fn decode_line(bytes: &[u8], line: &RawLine, encoding: &'static Encoding) -> String {
+    line.segments
+        .iter()
+        .map(|segment| {
+            let (text, _) = encoding.decode_without_bom_handling(&bytes[segment.bytes.clone()]);
+            text.into_owned()
+        })
+        .collect()
 }
 
 /// Encodings that Therion 6.4.1 knows (`therion --print-encodings`), with their equivalent in the
@@ -149,9 +127,48 @@ pub fn split_word(line: &str) -> (&str, &str) {
 /// - `#` at the start of an argument ends the line.
 #[must_use]
 pub fn split_args(rest: &str) -> Vec<String> {
+    split_args_at(rest)
+        .into_iter()
+        .map(|(arg, _)| arg)
+        .collect()
+}
+
+/// A command and its arguments, each with the character index where it starts in its line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandParts {
+    /// The command: the first word.
+    pub name: (String, usize),
+    /// The arguments.
+    pub args: Vec<(String, usize)>,
+}
+
+/// The command of a line, its character index, and its arguments with their character index
+/// in `line` (rules S-03 and S-04). `None` if the line holds only blanks.
+#[must_use]
+pub fn command_parts(line: &str) -> Option<CommandParts> {
+    let chars: Vec<char> = line.chars().collect();
+    let start = chars.iter().position(|&character| !is_blank(character))?;
+    let end = chars[start..]
+        .iter()
+        .position(|&character| is_blank(character))
+        .map_or(chars.len(), |offset| start + offset);
+    let name: String = chars[start..end].iter().collect();
+    let rest: String = chars[end..].iter().collect();
+    let args = split_args_at(&rest)
+        .into_iter()
+        .map(|(arg, index)| (arg, end + index))
+        .collect();
+    Some(CommandParts {
+        name: (name, start),
+        args,
+    })
+}
+
+/// [`split_args`], with the character index in `rest` where each argument starts.
+fn split_args_at(rest: &str) -> Vec<(String, usize)> {
     let mut args = Vec::new();
-    let mut chars = rest.chars().peekable();
-    while let Some(&first) = chars.peek() {
+    let mut chars = rest.chars().enumerate().peekable();
+    while let Some(&(index, first)) = chars.peek() {
         if is_blank(first) {
             chars.next();
             continue;
@@ -161,9 +178,9 @@ pub fn split_args(rest: &str) -> Vec<String> {
             '"' => {
                 chars.next();
                 let mut arg = String::new();
-                while let Some(character) = chars.next() {
+                while let Some((_, character)) = chars.next() {
                     if character == '"' {
-                        if chars.peek() == Some(&'"') {
+                        if chars.peek().map(|&(_, next)| next) == Some('"') {
                             chars.next();
                             arg.push('"');
                             continue;
@@ -172,13 +189,13 @@ pub fn split_args(rest: &str) -> Vec<String> {
                     }
                     arg.push(character);
                 }
-                args.push(arg);
+                args.push((arg, index));
             }
             '[' => {
                 chars.next();
                 let mut depth = 1;
                 let mut arg = String::new();
-                for character in chars.by_ref() {
+                for (_, character) in chars.by_ref() {
                     match character {
                         '[' => depth += 1,
                         ']' => {
@@ -191,18 +208,18 @@ pub fn split_args(rest: &str) -> Vec<String> {
                     }
                     arg.push(character);
                 }
-                args.push(arg);
+                args.push((arg, index));
             }
             _ => {
                 let mut arg = String::new();
-                while let Some(&character) = chars.peek() {
+                while let Some(&(_, character)) = chars.peek() {
                     if is_blank(character) {
                         break;
                     }
                     arg.push(character);
                     chars.next();
                 }
-                args.push(arg);
+                args.push((arg, index));
             }
         }
     }

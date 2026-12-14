@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::paths::normalize;
-use crate::project::{Project, ReadError, read_project};
+use crate::project::{Project, ProjectCache, ReadError, read_project_cached};
 
 /// `true` if the name of a file makes it a candidate `thconfig` (rule S-16): `thconfig`, a name
 /// that starts with `thconfig` (`thconfig.1`, `thconfigpdc`) or ends with `.thconfig`, `.thcfg`
@@ -94,8 +94,9 @@ pub fn scan_repository(root: &Path, exclude: &[PathBuf]) -> Result<Repository, S
     find_candidates(&root, &exclude, &mut candidates)?;
     candidates.sort();
     let mut projects = Vec::with_capacity(candidates.len());
+    let mut cache = ProjectCache::default();
     for candidate in &candidates {
-        projects.push(read_project(candidate)?);
+        projects.push(read_project_cached(candidate, &mut cache)?);
     }
     let loaded: BTreeSet<PathBuf> = projects
         .iter()

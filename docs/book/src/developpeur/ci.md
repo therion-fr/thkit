@@ -29,6 +29,17 @@ Chaque job de `ci.yaml` lance `.gitea/install-rust.sh` :
 Les versions des outils sont dans l'en-tête de `ci.yaml`, avec une annotation `# renovate:`.
 `actions/cache` garde `~/.rustup`, `~/.cargo/bin` et `target/` d'un run à l'autre.
 
+## La campagne du parseur
+
+Le job `test` lance aussi la campagne du parseur sur les exemples de Therion (`just samples`) :
+
+1. `tools/therion-samples.sh` télécharge l'archive de Therion à la version du `Dockerfile`, vérifie
+   son SHA-256 et en extrait le dossier `samples/` dans `target/therion`.
+2. `cargo xtask parse-check target/therion/samples --strict` lit chaque fichier des projets et le
+   réécrit. Un fichier qui change ou un diagnostic d'erreur fait échouer le job.
+
+L'archive reste dans `target/therion` : le cache de `target/` évite un nouveau téléchargement.
+
 ## L'image Docker
 
 Le `Dockerfile` construit l'image en quatre étapes :

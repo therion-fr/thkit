@@ -1,4 +1,4 @@
-//! `cargo xtask reader-check <repository>`: local integration test of the minimal reader, outside
+//! `cargo xtask reader-check <repository>`: local integration test of the project loading, outside
 //! the CI. Nothing of the checked repository is kept in thkit.
 //!
 //! 1. The reader scans the repository: projects, fragments.

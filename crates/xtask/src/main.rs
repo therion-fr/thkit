@@ -4,9 +4,12 @@
 //!   (`thkit_parser::THERION_VERSION`).
 //! - `reader-check`: local integration test of the reader against Therion, on a survey
 //!   repository (see `reader_check`).
+//! - `parse-check`: campaign of the structural parser on a repository: every file read by a
+//!   project is written back unchanged, and every diagnostic is listed (see `parse_check`).
 //! - `tracking-trial`: trial of the tracking issue on a test repository of the forge (see
 //!   `tracking_trial`).
 
+mod parse_check;
 mod reader_check;
 mod tracking_trial;
 
@@ -18,6 +21,8 @@ tasks:
   therion-version   check that the Dockerfile builds the Therion version of the parser
   reader-check <repository> [--exclude <folder>]... [--image <image>] [--jobs <n>]
                     compare the files that the reader reaches with those that Therion opens
+  parse-check <repository> [--exclude <folder>]... [--strict]
+                    parse every file of the projects, write it back, list the diagnostics
   tracking-trial <owner/name>
                     run the tracking issue on a test repository of the forge (GITEA_TOKEN)";
 
@@ -31,6 +36,9 @@ fn main() -> ExitCode {
     {
         ["therion-version"] => therion_version(),
         ["tracking-trial", repository] => tracking_trial::run(repository),
+        ["parse-check", rest @ ..] => {
+            parse_check::Options::parse(rest).and_then(|options| parse_check::run(&options))
+        }
         ["reader-check", rest @ ..] => {
             reader_check::Options::parse(rest).and_then(|options| reader_check::run(&options))
         }

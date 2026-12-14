@@ -67,6 +67,7 @@ just image        # construit l'image Docker et la contrôle (tools/image-check.
 | Savoir où en est le projet, quel ticket vient ensuite | `docs/plan/plan-developpement.md` |
 | Toucher à l'architecture | `docs/adr/` |
 | CI, image Docker, runner | `docs/book/src/developpeur/ci.md` |
+| Changer le parseur | `docs/specs/spec-parseur.md`, `docs/book/src/developpeur/parseur.md` |
 | Changer le lecteur ou l'issue de suivi | `docs/book/src/developpeur/integration.md` |
 | Utiliser l'image dans la CI d'un dépôt de topographies | `docs/book/src/user/ci.md` |
 

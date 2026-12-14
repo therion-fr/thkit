@@ -1,12 +1,18 @@
 # Tests d'intégration locaux
 
-Deux tâches `cargo xtask` contrôlent thkit contre Therion et contre la forge. Elles ne tournent pas
-dans la CI : elles lisent des dépôts de topographies et écrivent sur la forge. Les lancer à la
-main avant de fusionner un changement du lecteur ou de l'issue de suivi.
+Trois tâches `cargo xtask` contrôlent thkit sur des dépôts de topographies, contre Therion et
+contre la forge. Elles ne tournent pas dans la CI : elles lisent des dépôts de topographies et
+écrivent sur la forge. Les lancer à la main avant de fusionner un changement du parseur ou de
+l'issue de suivi.
+
+## Parseur sur un dépôt : `parse-check`
+
+La tâche lit chaque fichier des projets d'un dépôt, le réécrit et liste les diagnostics. Le guide
+[Le parseur Therion](parseur.md) la décrit. La CI la lance sur les exemples de Therion seulement.
 
 ## Lecteur contre Therion : `reader-check`
 
-La tâche compare les fichiers que le lecteur atteint et les fichiers que Therion 6.4.1 ouvre.
+La tâche compare les fichiers que le parseur atteint et les fichiers que Therion 6.4.1 ouvre.
 Elle a besoin de l'image locale `thkit:local` (`just image`).
 
 ```sh
