@@ -28,7 +28,8 @@ Un workspace Cargo (`resolver = "3"`, édition 2024), membres `crates/*` :
 | `xtask` | Tâches du dépôt, par `cargo xtask` | non |
 
 Les visiteurs (#6) vivent dans `thkit-parser` tant qu'ils ne tirent aucune dépendance que le
-parseur n'a pas. Le client de ngkarst et le client de forge (#2) vivent dans `thkit-cli`.
+parseur n'a pas. ADR-0003 remplace cette phrase : les visiteurs vivent dans `thkit-visit`. Le
+client de ngkarst et le client de forge (#2) vivent dans `thkit-cli`.
 
 Règles communes, dans le `Cargo.toml` racine : versions des dépendances dans
 `[workspace.dependencies]`, lints dans `[workspace.lints]` (`unsafe_code` interdit, clippy

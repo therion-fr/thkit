@@ -9,3 +9,4 @@ porte un identifiant stable.
 |---|---|
 | [spec-outil-socle.md](spec-outil-socle.md) | Socle de l'outil (#2) : lecture d'un projet Therion, configuration, clients, issue de suivi |
 | [spec-parseur.md](spec-parseur.md) | Parseur Therion structurel et sans perte (#5) : lexique, blocs, commandes typées, arbre, réécriture |
+| [spec-visiteurs.md](spec-visiteurs.md) | Visiteurs de l'arbre (#6) : parcours, modifications, déplacement de fichier, renommage de `survey`, comparateur |
