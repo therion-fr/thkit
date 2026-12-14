@@ -1,0 +1,95 @@
+//! `thkit move` and `thkit rename-survey`: a transformation of the repository, with a dry run and
+//! a comparison by Therion (rules V-12 and V-21 of `docs/specs/spec-visiteurs.md`).
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use thkit_visit::{Batch, Corpus, SurveyRename, Therion, Verdict, compare};
+
+use crate::Error;
+use crate::config::Config;
+
+/// What to do with the batch.
+#[derive(Debug, Clone, clap::Args)]
+pub(crate) struct Options {
+    /// Root of the survey repository.
+    #[arg(long, default_value = ".")]
+    pub(crate) repo: PathBuf,
+    /// List the files moved and the lines rewritten; write nothing.
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+    /// Compile this `thconfig` with Therion before and after the change, and write nothing if the
+    /// centreline changes.
+    #[arg(long, value_name = "THCONFIG")]
+    pub(crate) compare: Option<PathBuf>,
+    /// The Therion program of the comparison.
+    #[arg(long, default_value = "therion", conflicts_with = "docker_image")]
+    pub(crate) therion: PathBuf,
+    /// Run the Therion of this Docker image for the comparison.
+    #[arg(long, value_name = "IMAGE")]
+    pub(crate) docker_image: Option<String>,
+}
+
+/// The transformation.
+pub(crate) enum Transform<'a> {
+    /// Move a file.
+    Move { from: &'a Path, to: &'a Path },
+    /// Rename a survey.
+    RenameSurvey { full: &'a str, new: &'a str },
+}
+
+/// Runs a transformation, and writes the report to `out`.
+///
+/// # Errors
+///
+/// [`Error`] if the repository cannot be read, if the transformation is refused, if Therion
+/// fails or if the centreline changes.
+pub(crate) fn run(
+    transform: &Transform<'_>,
+    options: &Options,
+    out: &mut dyn Write,
+) -> Result<(), Error> {
+    let config = Config::load(&options.repo)?;
+    let corpus = Corpus::from_repository(&options.repo, &config.scan.exclude)?;
+    let (batch, renames): (Batch, Vec<SurveyRename>) = match transform {
+        Transform::Move { from, to } => {
+            let from = absolute(from)?;
+            let to = absolute(to)?;
+            (thkit_visit::move_file(&corpus, &from, &to)?, Vec::new())
+        }
+        Transform::RenameSurvey { full, new } => (
+            thkit_visit::rename_survey(&corpus, full, new)?,
+            vec![SurveyRename::new(full, new)],
+        ),
+    };
+    let plan = batch.plan(&corpus)?;
+    write!(out, "{}", plan.report())?;
+    if let Some(thconfig) = &options.compare {
+        let therion = match &options.docker_image {
+            Some(image) => Therion::Docker {
+                image: image.clone(),
+            },
+            None => Therion::Program(options.therion.clone()),
+        };
+        let thconfig = thkit_parser::paths::normalize(&absolute(thconfig)?);
+        let work = std::env::temp_dir().join(format!("thkit-compare-{}", std::process::id()));
+        let result = compare(&corpus, &thconfig, &plan, &renames, &therion, &work);
+        let _ = std::fs::remove_dir_all(&work);
+        let comparison = result?;
+        write!(out, "{}", comparison.report())?;
+        if comparison.verdict == Verdict::Different {
+            return Err(Error::Different);
+        }
+    }
+    if options.dry_run {
+        writeln!(out, "dry run: nothing written")?;
+    } else {
+        plan.write()?;
+        writeln!(out, "written: {} files", plan.files.len())?;
+    }
+    Ok(())
+}
+
+fn absolute(path: &Path) -> Result<PathBuf, Error> {
+    Ok(thkit_parser::paths::normalize(&std::path::absolute(path)?))
+}

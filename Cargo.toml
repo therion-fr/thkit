@@ -20,6 +20,7 @@ keywords = ["caving", "therion", "survey", "parser"]
 [workspace.dependencies]
 thkit-parser = { path = "crates/thkit-parser", version = "0.1.0" }
 thkit-forge = { path = "crates/thkit-forge", version = "0.1.0" }
+thkit-visit = { path = "crates/thkit-visit", version = "0.1.0" }
 # Test support, not published.
 thkit-testkit = { path = "crates/thkit-testkit" }
 clap = { version = "4.6", features = ["derive"] }

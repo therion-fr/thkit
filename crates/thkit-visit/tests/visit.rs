@@ -100,3 +100,28 @@ fn walks_the_survey_tree_of_each_project() {
         ]
     );
 }
+
+#[test]
+fn checks_missing_inclusions_and_orphans() {
+    let tree = project();
+    tree.write("old/lost.th", b"survey lost\nendsurvey\n");
+    tree.write("Copie de cave.th", b"survey cave\nendsurvey\n");
+    tree.write("other.th", b"survey other\n  input gone\nendsurvey\n");
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let check = thkit_visit::Check::of(&corpus, &[]).unwrap();
+    let orphans: Vec<String> = check
+        .orphans
+        .iter()
+        .map(|path| corpus.shown(path))
+        .collect();
+    assert_eq!(orphans, ["old/lost.th"]);
+    let missing: Vec<String> = check
+        .missing
+        .iter()
+        .map(|(thconfig, missing)| format!("{} {}", corpus.shown(thconfig), missing.name))
+        .collect();
+    assert_eq!(missing, ["thconfig gone"]);
+    assert!(check.fails());
+    let excluded = thkit_visit::Check::of(&corpus, &["old".into()]).unwrap();
+    assert_eq!(excluded.orphans, Vec::<std::path::PathBuf>::new());
+}
