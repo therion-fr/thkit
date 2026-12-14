@@ -100,8 +100,18 @@ fn refuses_a_name_taken_or_missing() {
             .to_string(),
         "cannot rename the survey b.part.cave to c: a neighbour survey has this name"
     );
-    assert!(rename_survey(&corpus, "x.cave", "y").is_err());
-    assert!(rename_survey(&corpus, "b.part.cave", "a.b").is_err());
+    assert_eq!(
+        rename_survey(&corpus, "x.cave", "y")
+            .unwrap_err()
+            .to_string(),
+        "cannot rename the survey x.cave to y: the survey does not exist"
+    );
+    assert_eq!(
+        rename_survey(&corpus, "b.part.cave", "a.b")
+            .unwrap_err()
+            .to_string(),
+        "cannot rename the survey b.part.cave to a.b: the new name is not a Therion identifier"
+    );
 }
 
 /// A Latin-1 byte in a file without `encoding` is not UTF-8: the rename refuses to rewrite the

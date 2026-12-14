@@ -51,7 +51,8 @@ orphan files: 1
   of `xtherion`, `bitmap`, `map-image`.
 
 A new path keeps the form of the old one: relative to the same folder, with `/`, without the
-`.th` or `.th2` suffix if the old one had none. A path with a blank is written in quotes.
+`.th` or `.th2` suffix if the old one had none. A path with a blank is written in quotes. An
+absolute path stays absolute: it changes only if it names the moved file.
 
 The command refuses a move if:
 

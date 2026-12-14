@@ -378,6 +378,87 @@ fn refuses_absolute_paths_and_a_bad_image() {
     assert_eq!(snapshot(&tree), before);
 }
 
+/// A dry run with a comparison reports the verdict and writes nothing.
+#[cfg(unix)]
+#[test]
+fn a_dry_run_compares_and_writes_nothing() {
+    let tree = repository();
+    let before = snapshot(&tree);
+    let tools = TempTree::new("cli-fake-therion", &[]);
+    let therion = fake_therion(&tools, Fake::Same);
+    let (ok, text) = thkit(
+        &tree,
+        &[
+            "move",
+            "data/a.th",
+            "b.th",
+            "--dry-run",
+            "--compare",
+            "thconfig",
+            "--therion",
+            &therion,
+        ],
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("identical: 1 shots\n"), "{text}");
+    assert!(text.ends_with("dry run: nothing written\n"), "{text}");
+    assert_eq!(snapshot(&tree), before);
+}
+
+/// A link through a link that leads out of the repository: no comparison. A FIFO is not
+/// copied, and does not block the comparison.
+#[cfg(unix)]
+#[test]
+fn resolves_links_through_links_and_skips_special_files() {
+    let tree = repository();
+    tree.write("s/.keep", b"");
+    std::os::unix::fs::symlink("..", tree.path("s/d")).unwrap();
+    std::os::unix::fs::symlink("d/../..", tree.path("s/l")).unwrap();
+    let tools = TempTree::new("cli-fake-therion", &[]);
+    let therion = fake_therion(&tools, Fake::Same);
+    let (ok, text) = thkit(
+        &tree,
+        &[
+            "move",
+            "data/a.th",
+            "b.th",
+            "--compare",
+            "thconfig",
+            "--therion",
+            &therion,
+        ],
+    );
+    assert!(!ok, "{text}");
+    assert!(
+        text.ends_with(&format!(
+            "error: the link {} leads out of the repository: no comparison\n",
+            tree.path("s/l").display()
+        )),
+        "{text}"
+    );
+
+    let tree = repository();
+    let status = std::process::Command::new("mkfifo")
+        .arg(tree.path("pipe"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let (ok, text) = thkit(
+        &tree,
+        &[
+            "move",
+            "data/a.th",
+            "b.th",
+            "--compare",
+            "thconfig",
+            "--therion",
+            &therion,
+        ],
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("identical: 1 shots\n"), "{text}");
+}
+
 /// A relative `--therion` names a program from the current folder, not from the copy.
 #[cfg(unix)]
 #[test]

@@ -4,7 +4,7 @@
 
 use thkit_parser::tree::Node;
 use thkit_testkit::TempTree;
-use thkit_visit::{Batch, Corpus, EditError};
+use thkit_visit::{Batch, Corpus, EditError, Plan, PlannedFile};
 
 fn project() -> TempTree {
     TempTree::new(
@@ -111,7 +111,25 @@ fn refuses_what_cannot_be_written() {
     );
     let mut batch = Batch::default();
     batch.move_file(&corpus.root.join("none.th"), &corpus.root.join("x.th"));
-    assert!(batch.plan(&corpus).is_err());
+    assert_eq!(
+        batch.plan(&corpus).unwrap_err().to_string(),
+        "cannot move none.th to x.th: the file is not in the corpus"
+    );
+    // Two moves to the same path, and one file moved twice.
+    let mut batch = Batch::default();
+    batch.move_file(&corpus.root.join("part.th"), &corpus.root.join("x.th"));
+    batch.move_file(&corpus.root.join("cave.th"), &corpus.root.join("x.th"));
+    assert_eq!(
+        batch.plan(&corpus).unwrap_err().to_string(),
+        "cannot move cave.th to x.th: another file moves to the same path"
+    );
+    let mut batch = Batch::default();
+    batch.move_file(&corpus.root.join("part.th"), &corpus.root.join("x.th"));
+    batch.move_file(&corpus.root.join("part.th"), &corpus.root.join("y.th"));
+    assert_eq!(
+        batch.plan(&corpus).unwrap_err().to_string(),
+        "cannot move part.th to y.th: the file moves twice"
+    );
 
     // An empty batch writes nothing.
     assert_eq!(Batch::default().plan(&corpus).unwrap().files, []);
@@ -243,4 +261,45 @@ fn a_failed_write_removes_the_new_folders() {
     assert!(!tree.path("new").exists());
     assert!(tree.path("cave.th").is_file());
     assert_eq!(tree.read("part.th"), "survey part\nendsurvey\n");
+}
+
+/// A plan that names a file outside its root cannot be written under another root.
+#[test]
+fn a_copy_refuses_a_file_outside_the_root() {
+    let tree = project();
+    let elsewhere = TempTree::new("edit-elsewhere", &[("x.th", b"x\n")]);
+    let copy = TempTree::new("edit-copy", &[]);
+    let plan = Plan {
+        root: tree.root().to_path_buf(),
+        files: vec![PlannedFile {
+            from: elsewhere.path("x.th"),
+            to: elsewhere.path("x.th"),
+            bytes: b"y\n".to_vec(),
+            lines: Vec::new(),
+            checksum: 0,
+        }],
+    };
+    let error = plan.write_under(copy.root()).unwrap_err();
+    assert!(
+        error.to_string().contains("lies outside the root"),
+        "{error}"
+    );
+    assert_eq!(elsewhere.read("x.th"), "x\n");
+}
+
+/// A path cut by a joined line cannot be rewritten in place: the move is refused.
+#[test]
+fn refuses_a_path_cut_by_a_joined_line() {
+    let tree = project();
+    tree.write("cave.th", b"survey cave\n  input pa\\\nrt.th\nendsurvey\n");
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let error =
+        thkit_visit::move_file(&corpus, "part.th".as_ref(), "data/part.th".as_ref()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}:2:9: the argument `part.th` is cut by a joined line",
+            tree.path("cave.th").display()
+        )
+    );
 }

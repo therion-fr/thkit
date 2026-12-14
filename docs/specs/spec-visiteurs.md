@@ -105,9 +105,11 @@ Vocabulaire :
 
 - **V-15** Le nouveau chemin est relatif au même dossier de résolution, avec des `/`. S'il
   omettait le suffixe que Therion ajoute (`.th`, `.th2`), il l'omet encore quand `vers` finit par
-  le même suffixe.
+  le même suffixe. Un nom absolu reste absolu : il change s'il vise le fichier déplacé, avec la
+  même règle de suffixe, et reste intact sinon.
 - **V-16** Les chemins relatifs écrits dans le fichier déplacé et résolus depuis son dossier
-  changent pour viser les mêmes fichiers depuis le nouveau dossier.
+  changent pour viser les mêmes fichiers depuis le nouveau dossier. Les chemins absolus du
+  fichier déplacé ne changent pas, ni ses chemins relatifs quand son dossier ne change pas.
 - **V-17** Le déplacement est refusé dans ces cas :
 
   - le fichier est un fichier de configuration ;

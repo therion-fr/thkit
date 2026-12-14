@@ -534,7 +534,7 @@ struct Resolved {
 
 /// `true` if `path` stays under `root` once the links of both are resolved. The part of `path`
 /// that does not exist yet adds names, without links: it stays where its parent is.
-fn resolves_under(root: &Path, path: &Path) -> bool {
+pub(crate) fn resolves_under(root: &Path, path: &Path) -> bool {
     if !path.starts_with(root) {
         return false;
     }

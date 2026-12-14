@@ -257,7 +257,6 @@ fn resolve(
     })
 }
 
-/// The argument that holds the name of a link.
 /// Why a move to `to` would change a project: an inclusion not found today would find the
 /// moved file.
 fn finds_a_missing_inclusion(corpus: &Corpus, to: &Path) -> Option<String> {
@@ -276,7 +275,7 @@ fn finds_a_missing_inclusion(corpus: &Corpus, to: &Path) -> Option<String> {
     })
 }
 
-/// The argument that names the target of a link. `trees` keeps each file parsed once.
+/// The argument that holds the name of a link. `trees` keeps each file parsed once.
 fn link_arg(
     corpus: &Corpus,
     link: &Link,

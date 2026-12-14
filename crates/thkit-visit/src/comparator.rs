@@ -8,7 +8,7 @@ use std::process::Command;
 use thkit_parser::paths::normalize;
 
 use crate::corpus::Corpus;
-use crate::edit::{Plan, quote};
+use crate::edit::{Plan, quote, resolves_under};
 use crate::rename::rename_in_path;
 
 /// The configuration that wraps the `thconfig` (rule V-21).
@@ -385,7 +385,7 @@ fn check_project(corpus: &Corpus, thconfig: &Path, plan: &Plan) -> Result<(), Co
     }
     if let Some(export) = project
         .flat_map(|project| project.exports.iter())
-        .find(|export| !normalize(&export.output).starts_with(&corpus.root))
+        .find(|export| !resolves_under(&corpus.root, &normalize(&export.output)))
     {
         return Err(CompareError::Output(export.output.display().to_string()));
     }
@@ -466,9 +466,10 @@ fn copy_tree(
             copy_tree(&source, &target, roots, work)?;
         } else if kind.is_symlink() {
             copy_link(&source, &target, roots)?;
-        } else {
+        } else if kind.is_file() {
             std::fs::copy(&source, &target).map_err(io(format!("copy {}", source.display())))?;
         }
+        // A special file (FIFO, socket, device) is not copied: reading it could block.
     }
     Ok(())
 }
@@ -480,7 +481,14 @@ fn copy_tree(
 fn copy_link(source: &Path, target: &Path, roots: (&Path, &Path)) -> Result<(), CompareError> {
     let mut link = std::fs::read_link(source).map_err(io(format!("read {}", source.display())))?;
     let folder = source.parent().unwrap_or(roots.0);
-    if !normalize(&folder.join(&link)).starts_with(roots.0) {
+    // The written target, then the target once every link is resolved (a link through a link).
+    let inside = normalize(&folder.join(&link)).starts_with(roots.0)
+        && match (source.canonicalize(), roots.0.canonicalize()) {
+            (Ok(resolved), Ok(root)) => resolved.starts_with(root),
+            // A dangling link: its written target is inside.
+            _ => true,
+        };
+    if !inside {
         return Err(CompareError::Link(source.display().to_string()));
     }
     if let Ok(inside) = link.strip_prefix(roots.0) {
