@@ -238,8 +238,23 @@ fn nothing_is_written_outside_the_repository() {
         ],
     );
     assert!(!ok, "{text}");
-    assert!(text.contains("lies outside the root"), "{text}");
+    assert!(
+        text.contains("lies outside the repository: thkit does not change it"),
+        "{text}"
+    );
     assert_eq!(snapshot(&outer), before);
+    // Without a comparison, and in a dry run, the same refusal.
+    for extra in [None, Some("--dry-run")] {
+        let mut args = vec!["rename-survey", "x.cave", "y", "--repo", &repo];
+        args.extend(extra);
+        let (ok, text) = thkit(&outer, &args);
+        assert!(!ok, "{text}");
+        assert!(
+            text.contains("lies outside the repository: thkit does not change it"),
+            "{text}"
+        );
+        assert_eq!(snapshot(&outer), before);
+    }
     // A move out of the repository is refused.
     let (ok, text) = thkit(&outer, &["move", "data/a.th", "../a.th", "--repo", &repo]);
     assert!(!ok);

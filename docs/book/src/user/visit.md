@@ -13,6 +13,9 @@ Each command takes `--repo path` to read another repository. The paths that `mov
 `thconfig` that `--compare` take, are relative to this repository. The folders that `.thkit.toml`
 excludes are left out, as for `thkit status`.
 
+The commands never change a file outside this repository, even a file that a project of the
+repository includes (`input ../shared/x`): they fail and write nothing.
+
 ## `thkit inspect`
 
 `thkit inspect` lists:
@@ -95,7 +98,9 @@ centreline and the CRC of each output:
 | `same centreline` | same shots; some outputs change, for example the names in a model |
 | `different` | the shots change: the command writes nothing and fails |
 
-The comparison refuses a change of a file outside the repository: the copies do not hold it.
+Run `--compare` only on a repository that you trust. Therion runs the commands that the project
+gives it, for example a `system` command of a layout.
+
 A survey rename gives `same centreline`: the `.lox` model, the SVG and the survey list carry the
 names. `--therion <program>` chooses the Therion program; `--docker-image <image>` runs the
 Therion of an image, for example the image of thkit.

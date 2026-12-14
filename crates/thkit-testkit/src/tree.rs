@@ -50,6 +50,12 @@ impl TempTree {
         std::fs::read_to_string(self.0.join(relative)).unwrap_or_default()
     }
 
+    /// Reads one file as bytes; empty if it does not exist.
+    #[must_use]
+    pub fn read_bytes(&self, relative: &str) -> Vec<u8> {
+        std::fs::read(self.0.join(relative)).unwrap_or_default()
+    }
+
     /// The root.
     #[must_use]
     pub fn root(&self) -> &Path {

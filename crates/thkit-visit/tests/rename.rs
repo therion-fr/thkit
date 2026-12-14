@@ -103,3 +103,33 @@ fn refuses_a_name_taken_or_missing() {
     assert!(rename_survey(&corpus, "x.cave", "y").is_err());
     assert!(rename_survey(&corpus, "b.part.cave", "a.b").is_err());
 }
+
+/// A Latin-1 byte in a file without `encoding` is not UTF-8: the rename refuses to rewrite the
+/// argument that holds it, rather than write U+FFFD in its place.
+#[test]
+fn refuses_to_rewrite_an_unreadable_byte() {
+    let tree = TempTree::new(
+        "rename-latin1",
+        &[
+            ("thconfig", b"source cave.th\n"),
+            (
+                "cave.th",
+                b"survey cave\n  survey b\n    centreline\n      \xe91 2 1 1 1\n    \
+                  endcentreline\n  endsurvey\n  survey c\n    centreline\n      1 2 1 1 1\n    \
+                  endcentreline\n  endsurvey\n  equate \xe91@b 1@c\nendsurvey\n",
+            ),
+        ],
+    );
+    let before = tree.read_bytes("cave.th");
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let error = rename_survey(&corpus, "b.cave", "bb")
+        .and_then(|batch| batch.plan(&corpus).map_err(Into::into))
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("the line holds bytes that its encoding cannot read"),
+        "{error}"
+    );
+    assert_eq!(tree.read_bytes("cave.th"), before);
+}

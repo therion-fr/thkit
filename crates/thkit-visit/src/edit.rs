@@ -79,6 +79,20 @@ pub enum EditError {
         /// End of the range.
         end: usize,
     },
+    /// A file to change lies outside the root of the corpus (rule V-11).
+    #[error("{0} lies outside the repository: thkit does not change it")]
+    Outside(String),
+    /// The new text holds U+FFFD: it comes from bytes that the encoding of the line cannot read,
+    /// and writing it would lose them (rule V-07).
+    #[error(
+        "{place}: the line holds bytes that its encoding cannot read; `{text}` is not rewritten"
+    )]
+    Unreadable {
+        /// The place of the edit.
+        place: String,
+        /// The new text.
+        text: String,
+    },
     /// A move is refused (rule V-11).
     #[error("cannot move {from} to {to}: {reason}")]
     Move {
@@ -198,6 +212,12 @@ impl Batch {
                     });
                 }
                 let encoding = encoding_at(&encodings, edit.span.start);
+                if edit.text.contains(char::REPLACEMENT_CHARACTER) {
+                    return Err(EditError::Unreadable {
+                        place: place(&shown, &file.bytes, edit.span.start, encoding),
+                        text: edit.text.clone(),
+                    });
+                }
                 let (bytes, _, unmappable) = encoding.encode(&edit.text);
                 if unmappable {
                     return Err(EditError::Encoding {
@@ -220,6 +240,9 @@ impl Batch {
                 .cloned()
                 .unwrap_or_else(|| path.to_path_buf());
             if bytes != file.bytes || to != path {
+                if !path.starts_with(&corpus.root) || !to.starts_with(&corpus.root) {
+                    return Err(EditError::Outside(shown));
+                }
                 files.push(PlannedFile {
                     from: path.to_path_buf(),
                     to,
@@ -374,12 +397,30 @@ impl Plan {
             let mut name = to.file_name().unwrap_or_default().to_os_string();
             name.push(".thkit-tmp");
             let temporary = to.with_file_name(name);
-            let result = to
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&temporary, &file.bytes));
-            if let Err(error) = result {
-                let _ = std::fs::remove_file(&temporary);
+            if let Some(parent) = to.parent()
+                && let Err(error) = std::fs::create_dir_all(parent)
+            {
+                for (temporary, _) in &written {
+                    let _ = std::fs::remove_file(temporary);
+                }
+                return Err(error);
+            }
+            // `create_new` fails if the path exists, and never follows a link placed there.
+            let result = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+                .map_err(|error| {
+                    let message = format!("{}: {error}", temporary.display());
+                    (std::io::Error::new(error.kind(), message), false)
+                })
+                .and_then(|mut out| {
+                    std::io::Write::write_all(&mut out, &file.bytes).map_err(|error| (error, true))
+                });
+            if let Err((error, created)) = result {
+                if created {
+                    let _ = std::fs::remove_file(&temporary);
+                }
                 for (temporary, _) in &written {
                     let _ = std::fs::remove_file(temporary);
                 }

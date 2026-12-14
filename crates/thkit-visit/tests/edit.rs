@@ -88,3 +88,21 @@ fn refuses_what_cannot_be_written() {
     // An empty batch writes nothing.
     assert_eq!(Batch::default().plan(&corpus).unwrap().files, []);
 }
+
+/// A link at the place of the temporary file: the write fails, and the target of the link and
+/// the file keep their bytes.
+#[cfg(unix)]
+#[test]
+fn never_writes_through_a_link_at_the_temporary_path() {
+    let tree = project();
+    tree.write("victim.txt", b"keep me\n");
+    std::os::unix::fs::symlink(tree.path("victim.txt"), tree.path("part.th.thkit-tmp")).unwrap();
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let mut batch = Batch::default();
+    batch.insert(&corpus.root.join("part.th"), 0, "# note\n");
+    let plan = batch.plan(&corpus).unwrap();
+    let error = plan.write().unwrap_err();
+    assert!(error.to_string().contains("part.th.thkit-tmp"), "{error}");
+    assert_eq!(tree.read("victim.txt"), "keep me\n");
+    assert_eq!(tree.read("part.th"), "survey part\nendsurvey\n");
+}

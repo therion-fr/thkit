@@ -57,7 +57,9 @@ Vocabulaire :
   cas de ces modifications. Déplacer un bloc vers un autre fichier, c'est le supprimer à sa place
   et l'insérer dans l'autre fichier.
 - **V-07** Un texte de remplacement s'encode avec l'encodage du fichier à la ligne modifiée
-  (P-04). Un caractère que cet encodage ne sait pas écrire refuse la modification.
+  (P-04). Un caractère que cet encodage ne sait pas écrire refuse la modification. Un texte de
+  remplacement qui contient U+FFFD est refusé aussi : il vient d'octets que l'encodage de la
+  ligne ne sait pas lire, et les écrire les perdrait.
 - **V-08** Un argument remplacé garde la forme de Therion : un texte qui contient un blanc, un
   guillemet, un `#` en tête ou un crochet s'écrit entre guillemets, un guillemet doublé.
 - **V-09** Les modifications d'un lot s'appliquent ensemble, après le parcours. Le reste de chaque
@@ -67,7 +69,9 @@ Vocabulaire :
   tombent au même octet. Le lot est alors refusé ; le message cite les deux modifications
   (fichier, ligne, colonne, ancien et nouveau texte).
 - **V-11** Un lot refuse aussi un déplacement vers un chemin qui existe déjà, deux déplacements
-  vers le même chemin, et un déplacement d'un fichier hors du corpus.
+  vers le même chemin, et un déplacement d'un fichier hors du corpus. Il refuse de changer un
+  fichier hors de la racine du dépôt, même inclus par un projet du dépôt (`input ../commun/x`).
+  Ce refus vaut pour l'écriture réelle, le mode à blanc et le comparateur.
 
 ## Mode à blanc
 
