@@ -5,6 +5,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use thkit_parser::paths::normalize;
+
 use crate::corpus::Corpus;
 use crate::edit::{Plan, quote};
 use crate::rename::rename_in_path;
@@ -158,6 +160,27 @@ pub fn compare(
     }
     plan.write_under(&after)
         .map_err(io(format!("write the batch in {}", after.display())))?;
+    // Therion does not create the folders of its outputs. An output outside the root is left
+    // alone: the comparator writes only in its copies.
+    let outputs: Vec<PathBuf> = corpus
+        .projects
+        .iter()
+        .filter(|project| project.thconfig == thconfig)
+        .flat_map(|project| project.exports.iter())
+        .filter_map(|export| export.output.strip_prefix(&corpus.root).ok())
+        .map(Path::to_path_buf)
+        .collect();
+    for root in [&before, &after] {
+        for output in &outputs {
+            let output = normalize(&root.join(output));
+            if let Some(folder) = output.parent()
+                && folder.starts_with(root)
+            {
+                std::fs::create_dir_all(folder)
+                    .map_err(io(format!("create {}", folder.display())))?;
+            }
+        }
+    }
     let mut shots = Vec::new();
     let mut crcs = Vec::new();
     for (side, root) in [("before", &before), ("after", &after)] {

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use thkit_parser::tree::{Arg, Block, BlockKind, Command, Typed};
+use thkit_parser::tree::{Arg, Block, BlockKind, Command, LineKind, TextLine, Typed};
 use thkit_parser::typed::TypedOption;
 
 use crate::corpus::Corpus;
@@ -188,9 +188,50 @@ impl Visitor for Rename<'_> {
         }
     }
 
+    fn line(&mut self, line: &TextLine, context: &Context<'_>) {
+        // `xtherion` keeps the station that places an image by its full name.
+        if !matches!(line.kind, LineKind::XTherion { .. }) {
+            return;
+        }
+        let bytes = &context.file.bytes[line.line.span.clone()];
+        let mut start = 0;
+        while start < bytes.len() {
+            let delimiter = |byte: u8| byte.is_ascii_whitespace() || byte == b'{' || byte == b'}';
+            if delimiter(bytes[start]) {
+                start += 1;
+                continue;
+            }
+            let end = bytes[start..]
+                .iter()
+                .position(|&byte| delimiter(byte))
+                .map_or(bytes.len(), |offset| start + offset);
+            if let Ok(word) = std::str::from_utf8(&bytes[start..end])
+                && let Some(value) = self.renamed(word, &[], Reference::Station)
+            {
+                let at = line.line.span.start;
+                self.batch
+                    .replace(&context.file.path, at + start..at + end, value);
+            }
+            start = end;
+        }
+    }
+
     fn command(&mut self, command: &Command, context: &Context<'_>) {
         let file = context.file.path.clone();
-        let surveys = context.surveys;
+        // Therion reads the options of `survey` inside the survey.
+        let inside: Vec<String>;
+        let surveys = match (&command.typed, context.innermost()) {
+            (Typed::Survey { id }, _) if context.in_data() => {
+                inside = context
+                    .surveys
+                    .iter()
+                    .cloned()
+                    .chain(command.arg(*id).map(|arg| arg.text.clone()))
+                    .collect();
+                inside.as_slice()
+            }
+            _ => context.surveys,
+        };
         let mut fixes: Vec<(usize, Reference)> = Vec::new();
         match &command.typed {
             Typed::Equate { stations } => {

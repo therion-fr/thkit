@@ -114,17 +114,21 @@ Vocabulaire :
   | ligne d'un bloc `map` | `s1@b` |
   | valeur de `-name` dans un `scrap` | `point 10 20 station -name 1@b` |
   | valeur de `-survey` | `map m1 -survey b` |
+  | station de calage d'une image de `xtherion` | `{181.9 1@b.part.cave}` |
 
 - **V-20** Une référence `x@s1.s2…` désigne, depuis le contexte `C` du nœud (V-02), le `survey`
   de nom complet `s1.s2…C`. Une valeur de `-survey` désigne le `survey` `s1.s2…C`. Une référence
   passe par le `survey` renommé si ce nom complet finit par le nom complet du `survey` renommé et
   que le `survey` renommé n'est pas `C` ni un `survey` qui contient `C`. Le segment qui le nomme
-  change ; le reste de la référence est recopié.
+  change ; le reste de la référence est recopié. Therion lit les options de la commande `survey`
+  dans le `survey` lui-même : leur contexte comprend ce `survey`. `xtherion` écrit la station de
+  calage par son nom complet : son contexte est vide.
 
 ## Comparateur
 
 - **V-21** Le comparateur compile un projet deux fois avec Therion, avant et après un lot, dans
-  deux copies du dépôt. Il écrit dans le dossier du `thconfig` une configuration d'enveloppe : elle
+  deux copies du dépôt. Il crée dans chaque copie le dossier de chaque sortie déclarée : Therion
+  ne le crée pas. Il écrit dans le dossier du `thconfig` une configuration d'enveloppe : elle
   charge le `thconfig` par `input` et ajoute l'export `database` au format CSV. Therion tourne
   avec `--reproducible-output` et `--generate-output-crc`.
 - **V-22** La commande Therion est un paramètre : un programme local ou l'image Docker du dépôt.

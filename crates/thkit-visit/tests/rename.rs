@@ -15,7 +15,7 @@ fn project() -> TempTree {
             ),
             (
                 "cave.th",
-                b"survey cave\n  survey part\n    input b.th\n    input b.th2\n  endsurvey part\n\
+                b"survey cave -entrance 1@b.part\n  survey part\n    input b.th\n    input b.th2\n  endsurvey part\n\
                   \x20 equate 1@b.part 1@c.part\n  map plan -survey part\n    m1@b.part\n  endmap\n\
                   endsurvey\n",
             ),
@@ -27,7 +27,8 @@ fn project() -> TempTree {
             ),
             (
                 "b.th2",
-                b"scrap s1\n  point 1 2 station -name 1@b\nendscrap\nmap m1\n  s1\nendmap\n",
+                b"##XTHERION## xth_me_image_insert {1 1 1.0} {2 1@b.part.cave} s.xvi 0 {}\n\
+                  scrap s1\n  point 1 2 station -name 1@b\nendscrap\nmap m1\n  s1\nendmap\n",
             ),
         ],
     )
@@ -49,7 +50,8 @@ fn renames_the_definition_and_every_reference() {
     );
     assert_eq!(
         tree.read("cave.th"),
-        "survey cave\n  survey part\n    input b.th\n    input b.th2\n  endsurvey part\n  \
+        "survey cave -entrance 1@bb.part\n  survey part\n    input b.th\n    input b.th2\n  \
+         endsurvey part\n  \
          equate 1@bb.part 1@c.part\n  map plan -survey part\n    m1@bb.part\n  endmap\nendsurvey\n"
     );
     assert_eq!(
@@ -60,7 +62,8 @@ fn renames_the_definition_and_every_reference() {
     );
     assert_eq!(
         tree.read("b.th2"),
-        "scrap s1\n  point 1 2 station -name 1@bb\nendscrap\nmap m1\n  s1\nendmap\n"
+        "##XTHERION## xth_me_image_insert {1 1 1.0} {2 1@bb.part.cave} s.xvi 0 {}\n\
+         scrap s1\n  point 1 2 station -name 1@bb\nendscrap\nmap m1\n  s1\nendmap\n"
     );
 }
 
@@ -74,7 +77,10 @@ fn renames_a_survey_named_by_its_parent() {
         .unwrap();
     assert_eq!(
         plan.report(),
-        "cave.th:2\n  -   survey part\n  +   survey zone\n\
+        "b.th2:1\n  - ##XTHERION## xth_me_image_insert {1 1 1.0} {2 1@b.part.cave} s.xvi 0 {}\n\
+         \x20 + ##XTHERION## xth_me_image_insert {1 1 1.0} {2 1@b.zone.cave} s.xvi 0 {}\n\
+         cave.th:1\n  - survey cave -entrance 1@b.part\n  + survey cave -entrance 1@b.zone\n\
+         cave.th:2\n  -   survey part\n  +   survey zone\n\
          cave.th:5\n  -   endsurvey part\n  +   endsurvey zone\n\
          cave.th:6\n  -   equate 1@b.part 1@c.part\n  +   equate 1@b.zone 1@c.zone\n\
          cave.th:7\n  -   map plan -survey part\n  +   map plan -survey zone\n\
