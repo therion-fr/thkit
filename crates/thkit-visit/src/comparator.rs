@@ -276,6 +276,16 @@ fn run(
         quote(&name)
     );
     let local = root.join(folder);
+    // A centreline left in the repository must not stand for the one of this run.
+    match std::fs::remove_file(local.join(DATABASE)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(CompareError::Io {
+                action: format!("remove the old centreline of the {side} copy"),
+                source: error,
+            });
+        }
+        _ => {}
+    }
     std::fs::write(local.join(ENVELOPE), envelope)
         .map_err(io(format!("write the envelope of the {side} copy")))?;
     let arguments = ARGUMENTS;

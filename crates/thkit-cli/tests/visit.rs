@@ -130,6 +130,8 @@ enum Fake {
     Fails,
     /// It gives no shot.
     NoShot,
+    /// It succeeds and writes nothing.
+    Silent,
 }
 
 /// A fake Therion that writes the export `database`, in the folder where it runs.
@@ -137,15 +139,23 @@ enum Fake {
 fn fake_therion(folder: &TempTree, fake: Fake) -> String {
     use std::os::unix::fs::PermissionsExt as _;
     let by_copy = "$(case \"$PWD\" in */before*) echo 1;; *) echo 2;; esac)";
+    // The length is 1 only if the copy holds what it must: the old path before the move, the
+    // new one after. A batch not applied in the copy "after" gives another shot.
+    let applied = "$(case \"$PWD\" in \
+        */before*) grep -q 'input data/a$' cave.th && echo 1 || echo 9;; \
+        *) grep -q 'input b$' cave.th && echo 1 || echo 9;; esac)";
     let shot = |length: &str| {
         format!("printf 'From,To,Length(m)\\n1@a,2@a,%s\\n' \"{length}\" > thkit-compare.csv\n")
     };
     let body = match fake {
-        Fake::Same => shot("1"),
+        Fake::Same => shot(applied),
         Fake::Different => shot(by_copy),
-        Fake::OutputChanges => format!("{}echo \"{by_copy}\" > out.pdf.crc\n", shot("1")),
+        Fake::OutputChanges => {
+            format!("{}echo \"{by_copy}\" > out.pdf.crc\n", shot(applied))
+        }
         Fake::Fails => "echo 'therion: error -- broken' > therion.log\nexit 1\n".to_owned(),
         Fake::NoShot => "echo 'From,To,Length(m)' > thkit-compare.csv\n".to_owned(),
+        Fake::Silent => "exit 0\n".to_owned(),
     };
     folder.write("therion", format!("#!/bin/sh\n{body}").as_bytes());
     let path = folder.path("therion");
@@ -465,6 +475,40 @@ fn resolves_links_through_links_and_skips_special_files() {
     );
     assert!(ok, "{text}");
     assert!(text.contains("identical: 1 shots\n"), "{text}");
+}
+
+/// `--therion` and `--docker-image` belong to a comparison: without `--compare`, a usage error.
+#[test]
+fn the_options_of_a_comparison_require_compare() {
+    let tree = repository();
+    for option in [
+        ["--docker-image", "thkit:local"],
+        ["--therion", "/usr/bin/therion"],
+    ] {
+        let output = Command::cargo_bin("thkit")
+            .unwrap()
+            .current_dir(tree.root())
+            .args(["move", "data/a.th", "b.th"])
+            .args(option)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(tree.path("data/a.th").is_file());
+    }
+}
+
+/// A centreline left in the repository does not stand for the one of a Therion that writes
+/// nothing.
+#[cfg(unix)]
+#[test]
+fn an_old_centreline_is_not_read() {
+    let tree = repository();
+    tree.write("thkit-compare.csv", b"From,To,Length(m)\n1@a,2@a,1\n");
+    let before = snapshot(&tree);
+    let (ok, text) = compared_move(&tree, Fake::Silent);
+    assert!(!ok, "{text}");
+    assert!(text.contains("Therion fails on the before copy"), "{text}");
+    assert_eq!(snapshot(&tree), before);
 }
 
 /// A relative `--therion` names a program from the current folder, not from the copy.

@@ -507,7 +507,11 @@ impl Plan {
         }
         let mut replaced: Vec<&Path> = Vec::new();
         for (index, (temporary, to)) in written.iter().enumerate() {
-            if let Err(error) = std::fs::rename(temporary, to) {
+            let moved = self
+                .files
+                .iter()
+                .any(|file| file.to != file.from && self.place(root, &file.to) == *to);
+            if let Err(error) = replace(temporary, to, moved) {
                 for (temporary, _) in &written[index..] {
                     let _ = std::fs::remove_file(temporary);
                 }
@@ -622,6 +626,25 @@ fn line_end(bytes: &[u8], offset: usize) -> usize {
         .iter()
         .position(|&byte| byte == b'\n')
         .map_or(bytes.len(), |index| offset + index)
+}
+
+/// Puts the temporary file at `to`. The new path of a move must stay free: a hard link fails if
+/// a file appeared there since the check, where `rename` would replace it.
+fn replace(temporary: &Path, to: &Path, moved: bool) -> std::io::Result<()> {
+    if moved {
+        match std::fs::hard_link(temporary, to) {
+            Ok(()) => return std::fs::remove_file(temporary),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(std::io::Error::new(
+                    error.kind(),
+                    format!("{} exists since the plan", to.display()),
+                ));
+            }
+            // A file system without hard links: `rename`, after the check.
+            Err(_) => {}
+        }
+    }
+    std::fs::rename(temporary, to)
 }
 
 /// The error of a write that stops after some files are replaced: the batch is then partly

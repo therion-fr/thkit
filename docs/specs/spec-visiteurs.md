@@ -171,7 +171,8 @@ Vocabulaire :
   dans le dépôt n'est pas copié. Le comparateur crée dans
   chaque copie le dossier de chaque sortie déclarée : Therion ne le crée pas. Il écrit dans le
   dossier du `thconfig` une configuration d'enveloppe : elle charge le `thconfig` par `input` et
-  ajoute l'export `database` au format CSV. Therion tourne avec `--reproducible-output` et
+  ajoute l'export `database` au format CSV. Il retire d'abord un CSV laissé dans la copie : seul
+  celui de ce passage compte. Therion tourne avec `--reproducible-output` et
   `--generate-output-crc`.
 - **V-22** La commande Therion est un paramètre : un programme local ou l'image Docker du dépôt.
   Le conteneur tourne sans réseau. Un nom d'image qui commence par `-` est refusé.

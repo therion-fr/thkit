@@ -115,7 +115,7 @@ gives it, for example a `system` command of a layout.
 
 A survey rename gives `same centreline`: the `.lox` model, the SVG and the survey list carry the
 names. `--therion <program>` chooses the Therion program; `--docker-image <image>` runs the
-Therion of an image, for example the image of thkit.
+Therion of an image, for example the image of thkit. Both options require `--compare`.
 
 ```sh
 thkit move data/a.th data/2014/a.th --dry-run \

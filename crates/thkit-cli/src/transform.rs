@@ -24,10 +24,15 @@ pub(crate) struct Options {
     pub(crate) compare: Option<PathBuf>,
     /// The Therion program of the comparison: a name found in `PATH`, or a path relative to the
     /// current folder.
-    #[arg(long, default_value = "therion", conflicts_with = "docker_image")]
+    #[arg(
+        long,
+        default_value = "therion",
+        conflicts_with = "docker_image",
+        requires = "compare"
+    )]
     pub(crate) therion: PathBuf,
     /// Run the Therion of this Docker image for the comparison.
-    #[arg(long, value_name = "IMAGE")]
+    #[arg(long, value_name = "IMAGE", requires = "compare")]
     pub(crate) docker_image: Option<String>,
 }
 
@@ -82,7 +87,8 @@ pub(crate) fn run(
             None => Therion::Program(options.therion.clone()),
         };
         let thconfig = absolute(&options.repo.join(thconfig))?;
-        let work = work_folder()?;
+        // Absolute: Docker reads a relative path as the name of a volume.
+        let work = absolute(&work_folder()?)?;
         let result = compare(&corpus, &thconfig, &plan, &renames, &therion, &work);
         let _ = std::fs::remove_dir_all(&work);
         let comparison = result?;
