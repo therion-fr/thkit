@@ -2,7 +2,8 @@
 //! Therion projects (rules P-11 and P-19 of `docs/specs/spec-parseur.md`).
 //!
 //! Every file that a project reads is parsed with the kind that its role gives (configuration or
-//! data). The tree, written back, must give the file unchanged. The task lists every diagnostic;
+//! data). The tree, written back, must give the file unchanged, and the bytes of each argument
+//! must read back as its text. The task lists every diagnostic;
 //! with `--strict`, an error diagnostic fails the campaign too.
 
 use std::collections::BTreeMap;
@@ -78,6 +79,14 @@ pub(crate) fn run(options: &Options) -> Result<String, String> {
         if file.write() != file.bytes {
             changed += 1;
             let _ = writeln!(report, "{shown}: the tree does not give the file back");
+        }
+        for position in file.span_mismatches() {
+            changed += 1;
+            let _ = writeln!(
+                report,
+                "{shown}:{}:{}: the bytes of the argument do not read back as its text",
+                position.line, position.column
+            );
         }
         for diagnostic in &file.diagnostics {
             let level = match diagnostic.severity {

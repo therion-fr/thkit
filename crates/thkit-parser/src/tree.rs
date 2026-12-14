@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use encoding_rs::Encoding;
 
 use crate::lines::{RawLine, logical_lines};
-use crate::text::{CommandParts, command_parts, decode_line, encoding_from_therion_name};
+use crate::text::{
+    CommandParts, ascii_class, command_parts, decode_line, encoding_from_therion_name, split_args,
+    token_ranges,
+};
 use crate::typed::{TypedOption, type_command, type_options, xtherion_image};
 
 /// Kind of a file: it decides its blocks (rules P-07 and P-08).
@@ -43,6 +46,8 @@ pub struct Line {
     pub last: usize,
     /// The text that Therion reads: trimmed, joined, decoded.
     pub text: String,
+    /// The encoding of the line: a new text for it is written in this encoding.
+    pub encoding: &'static Encoding,
 }
 
 /// Kind of a line without a command.
@@ -80,6 +85,8 @@ pub struct Arg {
     pub text: String,
     /// Where it starts: its first character, quote or bracket included.
     pub position: Position,
+    /// Its bytes in the file, quotes or brackets included; `None` if a joined line cuts it.
+    pub span: Option<Range<usize>>,
 }
 
 /// The role of a typed command, with the index of its arguments in [`Command::args`] (rule
@@ -169,6 +176,8 @@ pub struct Command {
     pub name: String,
     /// Where the command starts.
     pub position: Position,
+    /// The bytes of the command in the file; `None` if a joined line cuts it.
+    pub name_span: Option<Range<usize>>,
     /// The arguments (rule S-04).
     pub args: Vec<Arg>,
     /// The role of the command.
@@ -323,6 +332,38 @@ impl SourceFile {
         out
     }
 
+    /// The arguments whose bytes do not read back as their text: decoded with the encoding of
+    /// their line and cut by Therion, the bytes of an argument give one argument, its text. The
+    /// parser keeps this true; the list is empty.
+    #[must_use]
+    pub fn span_mismatches(&self) -> Vec<Position> {
+        let mut found = Vec::new();
+        for (_, command) in self.commands() {
+            let encoding = command.line.encoding;
+            let reads = |span: &Range<usize>, text: &str, split: bool| {
+                let (decoded, _) = encoding.decode_without_bom_handling(&self.bytes[span.clone()]);
+                if split {
+                    split_args(&decoded) == [text]
+                } else {
+                    decoded == text
+                }
+            };
+            if let Some(span) = &command.name_span
+                && !reads(span, &command.name, false)
+            {
+                found.push(command.position);
+            }
+            for arg in &command.args {
+                if let Some(span) = &arg.span
+                    && !reads(span, &arg.text, true)
+                {
+                    found.push(arg.position);
+                }
+            }
+        }
+        found
+    }
+
     /// Every command of the file, blocks included, in the order of the file, with the kinds of
     /// the blocks that hold it, outermost first.
     #[must_use]
@@ -458,6 +499,49 @@ impl Decoded {
     }
 }
 
+/// The bytes that Therion reads on a logical line, joined, with the place of each in the file.
+struct Joined {
+    classes: Vec<u8>,
+    offsets: Vec<usize>,
+}
+
+impl Joined {
+    fn new(bytes: &[u8], raw: &RawLine) -> Self {
+        let mut classes = Vec::new();
+        let mut offsets = Vec::new();
+        for segment in &raw.segments {
+            for offset in segment.bytes.clone() {
+                classes.push(ascii_class(u32::from(bytes[offset])));
+                offsets.push(offset);
+            }
+        }
+        Self { classes, offsets }
+    }
+
+    /// The bytes in the file of a range of joined bytes, if they follow each other there.
+    fn span(&self, range: &Range<usize>) -> Option<Range<usize>> {
+        let first = *self.offsets.get(range.start)?;
+        let last = *self.offsets.get(range.end.checked_sub(1)?)?;
+        (last + 1 - first == range.len()).then_some(first..last + 1)
+    }
+}
+
+/// The background image of a `##XTHERION##` line, as an argument (rule P-15).
+fn xtherion_arg(decoded: &Decoded, joined: &Joined, raw: &RawLine) -> Option<Arg> {
+    let chars: Vec<char> = decoded.text.chars().collect();
+    let classes: Vec<u8> = chars
+        .iter()
+        .map(|&character| ascii_class(u32::from(character)))
+        .collect();
+    let (range, inner) = xtherion_image(&classes)?;
+    let span = xtherion_image(&joined.classes).and_then(|(bytes, _)| joined.span(&bytes));
+    Some(Arg {
+        text: chars[inner].iter().collect(),
+        position: decoded.place(range.start, raw),
+        span,
+    })
+}
+
 impl Builder {
     fn target(&mut self) -> &mut Vec<Node> {
         match self.open.last_mut() {
@@ -480,11 +564,13 @@ impl Builder {
 
     fn line(&mut self, bytes: &[u8], raw: &RawLine) {
         let decoded = Decoded::new(bytes, raw, self.encoding);
+        let joined = Joined::new(bytes, raw);
         let line = Line {
             span: raw.span.clone(),
             first: raw.first,
             last: raw.last,
             text: decoded.text.clone(),
+            encoding: self.encoding,
         };
         if raw.dropped {
             self.push_text(line, LineKind::Dropped);
@@ -511,7 +597,7 @@ impl Builder {
         if name.starts_with('#') {
             let kind = if decoded.text.trim_start().starts_with("##XTHERION##") {
                 LineKind::XTherion {
-                    image: xtherion_image(&decoded.text, |index| decoded.place(index, raw)),
+                    image: xtherion_arg(&decoded, &joined, raw),
                 }
             } else {
                 LineKind::Comment
@@ -519,15 +605,26 @@ impl Builder {
             self.push_text(line, kind);
             return;
         }
+        let ranges = token_ranges(&joined.classes);
+        let (name_span, mut arg_spans) = match ranges {
+            Some((name, spans)) if spans.len() == args.len() => (
+                joined.span(&name),
+                spans.iter().map(|range| joined.span(range)).collect(),
+            ),
+            _ => (None, vec![None; args.len()]),
+        };
         let args: Vec<Arg> = args
             .into_iter()
-            .map(|(text, index)| Arg {
+            .zip(arg_spans.drain(..))
+            .map(|((text, index), span)| Arg {
                 text,
                 position: decoded.place(index, raw),
+                span,
             })
             .collect();
         let command = Command {
             position: decoded.place(name_index, raw),
+            name_span,
             line,
             // `comment` and `lookup` hold free text: no option there.
             options: if matches!(
@@ -1120,6 +1217,48 @@ mod tests {
     }
 
     #[test]
+    fn gives_the_bytes_of_each_argument() {
+        let mut bytes = b"encoding iso8859-1\nsurvey \"a b\" -title [x [y]] caf".to_vec();
+        bytes.extend_from_slice(&[0xe9, b's', b' ', b'o', b'\\', b'\n', b'k', b'\n']);
+        bytes.extend_from_slice(b"endsurvey\n");
+        bytes.extend_from_slice(b"##XTHERION## xth_me_image_insert {1 1} {2 0} {s c.xvi} 0 {}\n");
+        let file = parse(Path::new("t.th"), bytes.clone(), FileKind::Data);
+        let survey = command(&file, "survey");
+        let slices: Vec<Option<&[u8]>> = survey
+            .args
+            .iter()
+            .map(|arg| arg.span.clone().map(|span| &bytes[span]))
+            .collect();
+        assert_eq!(
+            slices,
+            [
+                Some(&b"\"a b\""[..]),
+                Some(&b"-title"[..]),
+                Some(&b"[x [y]]"[..]),
+                Some(&[b'c', b'a', b'f', 0xe9, b's'][..]),
+                None,
+            ]
+        );
+        assert_eq!(survey.args[4].text, "ok");
+        assert_eq!(
+            survey.name_span.clone().map(|span| &bytes[span]),
+            Some(&b"survey"[..])
+        );
+        assert_eq!(survey.line.encoding, encoding_rs::WINDOWS_1252);
+        assert_eq!(file.span_mismatches(), []);
+        let image = file.nodes.iter().find_map(|node| match node {
+            Node::Line(line) => match &line.kind {
+                LineKind::XTherion { image } => image.clone(),
+                _ => None,
+            },
+            _ => None,
+        });
+        let image = image.unwrap_or_else(|| panic!("no image"));
+        assert_eq!(image.text, "s c.xvi");
+        assert_eq!(image.span.map(|span| &bytes[span]), Some(&b"{s c.xvi}"[..]));
+    }
+
+    #[test]
     fn free_text_has_no_typed_option() {
         let file = data("comment\n  see -survey x -sketch y.jpg 0 0\nendcomment\n");
         assert_eq!(command(&file, "see").options, []);
@@ -1153,6 +1292,7 @@ mod tests {
             for kind in [FileKind::Data, FileKind::Config] {
                 let file = parse(Path::new("f"), bytes.clone(), kind);
                 prop_assert_eq!(file.write(), bytes.clone());
+                prop_assert_eq!(file.span_mismatches(), []);
             }
         }
 
@@ -1171,6 +1311,7 @@ mod tests {
             for kind in [FileKind::Data, FileKind::Config] {
                 let file = parse(Path::new("f"), text.as_bytes().to_vec(), kind);
                 prop_assert_eq!(file.write(), text.as_bytes().to_vec());
+                prop_assert_eq!(file.span_mismatches(), []);
             }
         }
     }
