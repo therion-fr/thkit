@@ -52,6 +52,11 @@ pub fn move_file(corpus: &Corpus, from: &Path, to: &Path) -> Result<Batch, Trans
     let Some(file) = corpus.file(&from) else {
         return Err(refuse("the file is not in the corpus".to_owned()));
     };
+    if !to.starts_with(&corpus.root) {
+        return Err(refuse(
+            "the new path lies outside the repository".to_owned(),
+        ));
+    }
     let file = corpus.parse(file)?;
     if file.kind == FileKind::Config {
         return Err(refuse("a configuration file does not move".to_owned()));

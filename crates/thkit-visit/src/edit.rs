@@ -355,6 +355,19 @@ impl Plan {
             Ok(relative) => root.join(relative),
             Err(_) => path.to_path_buf(),
         };
+        // A copy holds only the files under the root: never write outside it.
+        if root != self.root
+            && let Some(file) = self
+                .files
+                .iter()
+                .find(|file| !file.from.starts_with(&self.root) || !file.to.starts_with(&self.root))
+        {
+            return Err(std::io::Error::other(format!(
+                "{} lies outside the root {}: the copy cannot hold it",
+                file.to.display(),
+                self.root.display()
+            )));
+        }
         let mut written: Vec<(PathBuf, PathBuf)> = Vec::new();
         for file in &self.files {
             let to = place(&file.to);
