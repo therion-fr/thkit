@@ -3,7 +3,7 @@
 use thkit_parser::SurveyNode;
 use thkit_parser::tree::{Block, BlockKind, Command, FileKind, Node, SourceFile, TextLine, Typed};
 
-use crate::corpus::Corpus;
+use crate::corpus::{Corpus, CorpusError};
 
 /// Where a node stands.
 #[derive(Debug, Clone, Copy)]
@@ -60,14 +60,20 @@ pub trait Visitor {
 }
 
 /// Visits the files of the corpus in the order of first reading, then the nodes of each file in
-/// the order of the file.
-pub fn walk_files(corpus: &Corpus, visitor: &mut impl Visitor) {
+/// the order of the file. Each file is parsed when it is visited.
+///
+/// # Errors
+///
+/// [`CorpusError::Io`] if a file cannot be read.
+pub fn walk_files(corpus: &Corpus, visitor: &mut impl Visitor) -> Result<(), CorpusError> {
     for file in &corpus.files {
-        walk_file(corpus, file, visitor);
+        let tree = corpus.parse(file)?;
+        walk_file(corpus, &tree, visitor);
     }
+    Ok(())
 }
 
-/// Visits the nodes of one file of the corpus.
+/// Visits the nodes of the tree of one file of the corpus.
 pub fn walk_file(corpus: &Corpus, file: &SourceFile, visitor: &mut impl Visitor) {
     visitor.enter_file(file);
     let mut walk = Walk {

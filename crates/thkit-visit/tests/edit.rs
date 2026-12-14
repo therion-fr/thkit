@@ -21,7 +21,7 @@ fn project() -> TempTree {
 }
 
 fn title_arg(corpus: &Corpus) -> thkit_parser::tree::Arg {
-    let file = corpus.file(&corpus.root.join("cave.th")).unwrap();
+    let file = corpus.tree(&corpus.root.join("cave.th")).unwrap();
     let block = file
         .nodes
         .iter()

@@ -20,7 +20,7 @@ pub mod visit;
 
 pub use check::Check;
 pub use comparator::{CompareError, Comparison, SurveyRename, Therion, Verdict, compare};
-pub use corpus::{Corpus, CorpusError};
+pub use corpus::{Corpus, CorpusError, CorpusFile};
 pub use edit::{Batch, ChangedLine, Edit, EditError, Move, Plan, PlannedFile, quote};
 pub use inventory::{Inventory, Object, ObjectKind};
 pub use relocate::{TransformError, move_file};

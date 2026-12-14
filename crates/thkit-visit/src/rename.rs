@@ -41,7 +41,7 @@ pub fn rename_survey(corpus: &Corpus, full: &str, new: &str) -> Result<Batch, Tr
         neighbour: false,
         error: None,
     };
-    walk_files(corpus, &mut rename);
+    walk_files(corpus, &mut rename)?;
     if let Some(error) = rename.error {
         return Err(error.into());
     }

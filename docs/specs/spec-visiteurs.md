@@ -18,8 +18,10 @@ Vocabulaire :
 
 ## Corpus
 
-- **V-01** Un corpus se charge depuis une liste de `thconfig`, par `load_project` (P-24). Un
-  fichier que plusieurs projets lisent a un seul arbre dans le corpus.
+- **V-01** Un corpus se charge depuis une liste de `thconfig` (P-24 et P-25). Il garde les
+  projets, leurs inclusions résolues et la liste de leurs fichiers, une fois chacun. Il ne garde
+  aucun arbre : un parcours analyse chaque fichier quand il le visite, puis le libère. La mémoire
+  reste ainsi celle des projets.
 - **V-02** Chaque nœud d'un fichier de données a un contexte de `survey` : le nom complet du
   `survey` qui le contient. Ce contexte part du `survey` qui contient l'inclusion du fichier
   (première inclusion, P-22), puis suit les blocs `survey` du fichier. Un nœud d'un fichier de

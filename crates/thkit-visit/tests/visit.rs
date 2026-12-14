@@ -33,6 +33,7 @@ fn lists_every_object_with_its_full_name() {
     let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
     assert_eq!(corpus.projects.len(), 2);
     let objects: Vec<String> = Inventory::of(&corpus)
+        .unwrap()
         .objects
         .iter()
         .map(|object| {

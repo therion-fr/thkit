@@ -20,7 +20,7 @@ pub(crate) fn run(root: &Path, out: &mut dyn Write) -> Result<(), Error> {
     let corpus = Corpus::from_repository(root, &config.scan.exclude)?;
     writeln!(out, "repository: {}", corpus.root.display())?;
     writeln!(out, "projects: {}", corpus.projects.len())?;
-    let inventory = Inventory::of(&corpus);
+    let inventory = Inventory::of(&corpus)?;
     writeln!(out, "objects: {}", inventory.objects.len())?;
     for object in &inventory.objects {
         writeln!(

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use encoding_rs::{Encoding, UTF_8};
 use thkit_parser::tree::{Arg, Node, SourceFile};
 
-use crate::corpus::Corpus;
+use crate::corpus::{Corpus, CorpusError};
 
 /// The replacement of a range of bytes of a file by a text: an insertion if the range is empty, a
 /// deletion if the text is empty (rule V-06).
@@ -66,6 +66,9 @@ pub enum EditError {
     /// An edit or a move names a file outside the corpus.
     #[error("{0} is not a file of the corpus")]
     Unknown(String),
+    /// A file of the corpus cannot be read.
+    #[error("{0}")]
+    Read(String),
     /// A range lies outside its file.
     #[error("{file}: the bytes {start}..{end} lie outside the file")]
     Range {
@@ -175,15 +178,16 @@ impl Batch {
         }
         let mut files = Vec::new();
         for (path, mut edits) in by_file {
-            let file = corpus
-                .file(path)
-                .ok_or_else(|| EditError::Unknown(corpus.shown(path)))?;
+            let file = corpus.tree(path).map_err(|error| match error {
+                CorpusError::Unknown(path) => EditError::Unknown(path),
+                other => EditError::Read(other.to_string()),
+            })?;
             edits.sort_by(|a, b| {
                 (a.span.start, a.span.end, &a.text).cmp(&(b.span.start, b.span.end, &b.text))
             });
             edits.dedup();
             let shown = corpus.shown(path);
-            let encodings = line_encodings(file);
+            let encodings = line_encodings(&file);
             let mut resolved = Vec::new();
             for edit in &edits {
                 if edit.span.start > edit.span.end || edit.span.end > file.bytes.len() {

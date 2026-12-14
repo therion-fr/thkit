@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use thkit_parser::tree::{Command, Position, Typed};
 
-use crate::corpus::Corpus;
+use crate::corpus::{Corpus, CorpusError};
 use crate::visit::{Context, Visitor, walk_files};
 
 /// Kind of an object of the inventory.
@@ -54,11 +54,14 @@ pub struct Inventory {
 
 impl Inventory {
     /// The inventory of a corpus.
-    #[must_use]
-    pub fn of(corpus: &Corpus) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// [`CorpusError::Io`] if a file cannot be read.
+    pub fn of(corpus: &Corpus) -> Result<Self, CorpusError> {
         let mut inventory = Self::default();
-        walk_files(corpus, &mut inventory);
-        inventory
+        walk_files(corpus, &mut inventory)?;
+        Ok(inventory)
     }
 }
 

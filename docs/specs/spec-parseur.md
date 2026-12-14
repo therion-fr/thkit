@@ -165,4 +165,4 @@ Vocabulaire :
 - **P-25** `load_project` rend aussi chaque inclusion résolue (`input`, `source`, `import`) :
   fichier et place du nom, nom écrit, fichier trouvé, dossier de recherche et suffixe ajouté. Il
   rend le contexte de chaque fichier de données : les `survey` qui contiennent sa première
-  inclusion.
+  inclusion. `load_project_cached` rend les inclusions et les contextes avec ou sans les arbres.

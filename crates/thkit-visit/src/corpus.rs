@@ -1,15 +1,18 @@
-//! The corpus: projects loaded together, with one tree per file (rule V-01 of
-//! `docs/specs/spec-visiteurs.md`).
+//! The corpus: projects loaded together, and the files that they read (rule V-01 of
+//! `docs/specs/spec-visiteurs.md`). The corpus keeps no tree: a traversal parses each file when
+//! it visits it, so the memory stays that of the projects.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 
-use thkit_parser::tree::SourceFile;
+use thkit_parser::tree::{FileKind, SourceFile, parse};
 use thkit_parser::{
-    Link, Project, ProjectCache, ReadError, ScanError, load_project_cached, scan_repository,
+    FileRole, Link, Project, ProjectCache, ReadError, ScanError, load_project_cached,
+    scan_repository,
 };
 
-/// Error of the loading of a corpus.
+/// Error of the loading of a corpus, or of the reading of one of its files.
 #[derive(Debug, thiserror::Error)]
 pub enum CorpusError {
     /// The repository cannot be scanned.
@@ -18,9 +21,29 @@ pub enum CorpusError {
     /// A `thconfig` cannot be read.
     #[error(transparent)]
     Read(#[from] ReadError),
+    /// A file is not in the corpus.
+    #[error("{0} is not a file of the corpus")]
+    Unknown(String),
+    /// A file of the corpus cannot be read.
+    #[error("cannot read {path}: {source}")]
+    Io {
+        /// The file.
+        path: String,
+        /// The error of the file system.
+        source: std::io::Error,
+    },
 }
 
-/// Projects loaded together, with the tree of each file that they read.
+/// A file that the projects read: a configuration or a data file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorpusFile {
+    /// Its path.
+    pub path: PathBuf,
+    /// Its kind.
+    pub kind: FileKind,
+}
+
+/// Projects loaded together, with the files that they read.
 #[derive(Debug)]
 pub struct Corpus {
     /// The folder that holds the files: paths are written relative to it in messages, and the
@@ -28,8 +51,8 @@ pub struct Corpus {
     pub root: PathBuf,
     /// The projects, in the order of loading.
     pub projects: Vec<Project>,
-    /// The tree of each file, once, in the order of first reading.
-    pub files: Vec<SourceFile>,
+    /// The configuration and data files, once each, in the order of first reading.
+    pub files: Vec<CorpusFile>,
     /// The inclusions resolved by every project, each once.
     pub links: Vec<Link>,
     contexts: HashMap<PathBuf, Vec<String>>,
@@ -53,16 +76,30 @@ impl Corpus {
             index: HashMap::new(),
         };
         let mut cache = ProjectCache::default();
+        // The links kept, by their hash: each link once, without a copy.
+        let mut by_hash: HashMap<u64, Vec<usize>> = HashMap::new();
         for thconfig in thconfigs {
-            let loaded = load_project_cached(thconfig, &mut cache)?;
-            for tree in loaded.trees {
-                if !corpus.index.contains_key(&tree.path) {
-                    corpus.index.insert(tree.path.clone(), corpus.files.len());
-                    corpus.files.push(tree);
+            let loaded = load_project_cached(thconfig, &mut cache, false)?;
+            for file in &loaded.project.files {
+                let kind = match file.role {
+                    FileRole::Config => FileKind::Config,
+                    FileRole::Data => FileKind::Data,
+                    _ => continue,
+                };
+                if !corpus.index.contains_key(&file.path) {
+                    corpus.index.insert(file.path.clone(), corpus.files.len());
+                    corpus.files.push(CorpusFile {
+                        path: file.path.clone(),
+                        kind,
+                    });
                 }
             }
             for link in loaded.links {
-                if !corpus.links.contains(&link) {
+                let mut hasher = DefaultHasher::new();
+                link.hash(&mut hasher);
+                let kept = by_hash.entry(hasher.finish()).or_default();
+                if !kept.iter().any(|&index| corpus.links[index] == link) {
+                    kept.push(corpus.links.len());
                     corpus.links.push(link);
                 }
             }
@@ -93,10 +130,36 @@ impl Corpus {
         Self::load(&repository.root, &thconfigs)
     }
 
-    /// The tree of a file of the corpus.
+    /// The file of the corpus at `path`.
     #[must_use]
-    pub fn file(&self, path: &Path) -> Option<&SourceFile> {
+    pub fn file(&self, path: &Path) -> Option<&CorpusFile> {
         self.index.get(path).map(|&index| &self.files[index])
+    }
+
+    /// Reads and parses a file of the corpus.
+    ///
+    /// # Errors
+    ///
+    /// [`CorpusError::Unknown`] if the file is not in the corpus, [`CorpusError::Io`] if it
+    /// cannot be read.
+    pub fn tree(&self, path: &Path) -> Result<SourceFile, CorpusError> {
+        let file = self
+            .file(path)
+            .ok_or_else(|| CorpusError::Unknown(self.shown(path)))?;
+        self.parse(file)
+    }
+
+    /// Reads and parses a file.
+    ///
+    /// # Errors
+    ///
+    /// [`CorpusError::Io`] if the file cannot be read.
+    pub fn parse(&self, file: &CorpusFile) -> Result<SourceFile, CorpusError> {
+        let bytes = std::fs::read(&file.path).map_err(|source| CorpusError::Io {
+            path: self.shown(&file.path),
+            source,
+        })?;
+        Ok(parse(&file.path, bytes, file.kind))
     }
 
     /// The survey context of a data file: the names of the surveys that hold its first

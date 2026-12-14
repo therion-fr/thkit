@@ -8,7 +8,7 @@ use thkit_parser::paths::normalize;
 use thkit_parser::tree::{Arg, Command, FileKind, LineKind, Position, SourceFile, Typed};
 use thkit_parser::typed::TypedOption;
 
-use crate::corpus::Corpus;
+use crate::corpus::{Corpus, CorpusError};
 use crate::edit::{Batch, EditError};
 use crate::visit::{Context, Visitor, walk_file};
 
@@ -21,6 +21,15 @@ pub enum TransformError {
     /// An edit cannot be written.
     #[error(transparent)]
     Edit(#[from] EditError),
+    /// A file of the corpus cannot be read.
+    #[error("{0}")]
+    Read(String),
+}
+
+impl From<CorpusError> for TransformError {
+    fn from(error: CorpusError) -> Self {
+        Self::Read(error.to_string())
+    }
 }
 
 /// The batch that moves `from` to `to` and fixes the paths (rules V-14 to V-17). Both paths are
@@ -43,6 +52,7 @@ pub fn move_file(corpus: &Corpus, from: &Path, to: &Path) -> Result<Batch, Trans
     let Some(file) = corpus.file(&from) else {
         return Err(refuse("the file is not in the corpus".to_owned()));
     };
+    let file = corpus.parse(file)?;
     if file.kind == FileKind::Config {
         return Err(refuse("a configuration file does not move".to_owned()));
     }
@@ -96,7 +106,7 @@ pub fn move_file(corpus: &Corpus, from: &Path, to: &Path) -> Result<Batch, Trans
             )));
         }
         if name != link.name {
-            let arg = link_arg(corpus, link).ok_or_else(|| {
+            let arg = link_arg(corpus, link)?.ok_or_else(|| {
                 refuse(format!(
                     "the name of `{} {}` in {} cannot be found",
                     link.command,
@@ -113,7 +123,7 @@ pub fn move_file(corpus: &Corpus, from: &Path, to: &Path) -> Result<Batch, Trans
         batch: &mut batch,
         error: None,
     };
-    walk_file(corpus, file, &mut own);
+    walk_file(corpus, &file, &mut own);
     if let Some(error) = own.error {
         return Err(error.into());
     }
@@ -202,10 +212,12 @@ fn resolve(
 }
 
 /// The argument that holds the name of a link.
-fn link_arg(corpus: &Corpus, link: &Link) -> Option<Arg> {
-    let position = link.position?;
-    let file = corpus.file(&link.file)?;
-    arg_at(file, position)
+fn link_arg(corpus: &Corpus, link: &Link) -> Result<Option<Arg>, CorpusError> {
+    let Some(position) = link.position else {
+        return Ok(None);
+    };
+    let file = corpus.tree(&link.file)?;
+    Ok(arg_at(&file, position))
 }
 
 /// The argument of a file that starts at `position`.

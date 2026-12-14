@@ -70,7 +70,7 @@ pub struct Diagnostic {
 }
 
 /// An inclusion that the parser has resolved: `input`, `source` or `import` (rules S-07 to S-10).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Link {
     /// File that holds the command.
     pub file: PathBuf,
@@ -199,7 +199,7 @@ pub fn read_project_cached(
     thconfig: &Path,
     cache: &mut ProjectCache,
 ) -> Result<Project, ReadError> {
-    load(thconfig, cache, false).map(|loaded| loaded.project)
+    load(thconfig, cache, Keep::Project).map(|loaded| loaded.project)
 }
 
 /// Loads the project of a `thconfig`, with the tree of each configuration and data file that it
@@ -209,12 +209,13 @@ pub fn read_project_cached(
 ///
 /// See [`read_project`].
 pub fn load_project(thconfig: &Path) -> Result<LoadedProject, ReadError> {
-    load(thconfig, &mut ProjectCache::default(), true)
+    load(thconfig, &mut ProjectCache::default(), Keep::Trees)
 }
 
-/// [`load_project`], with a cache shared by several projects: the trees hold only the data files
-/// that the cache did not know yet, so a set of projects gives each data file once. The
-/// configuration files are always given.
+/// [`load_project`], with a cache shared by several projects. With `trees`, the trees hold only
+/// the data files that the cache did not know yet, so a set of projects gives each data file
+/// once; the configuration files are always given. Without `trees`, the trees stay empty: the
+/// links and the contexts are given, without the memory of the trees.
 ///
 /// # Errors
 ///
@@ -222,8 +223,10 @@ pub fn load_project(thconfig: &Path) -> Result<LoadedProject, ReadError> {
 pub fn load_project_cached(
     thconfig: &Path,
     cache: &mut ProjectCache,
+    trees: bool,
 ) -> Result<LoadedProject, ReadError> {
-    load(thconfig, cache, true)
+    let keep = if trees { Keep::Trees } else { Keep::Links };
+    load(thconfig, cache, keep)
 }
 
 /// What the loading of a project keeps of each data file, for the next projects that read it.
@@ -315,11 +318,18 @@ fn push_read(
     }
 }
 
-fn load(
-    thconfig: &Path,
-    cache: &mut ProjectCache,
-    keep_trees: bool,
-) -> Result<LoadedProject, ReadError> {
+/// What the loading keeps besides the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// The project only.
+    Project,
+    /// The links and the contexts too.
+    Links,
+    /// The links, the contexts and the trees too.
+    Trees,
+}
+
+fn load(thconfig: &Path, cache: &mut ProjectCache, keep: Keep) -> Result<LoadedProject, ReadError> {
     let thconfig = normalize(thconfig);
     let bytes = std::fs::read(&thconfig).map_err(|source| ReadError::Io {
         path: thconfig.clone(),
@@ -330,7 +340,8 @@ fn load(
         .map_or_else(PathBuf::new, Path::to_path_buf);
     let mut loader = Loader {
         cache,
-        keep_trees,
+        keep_trees: keep == Keep::Trees,
+        keep_links: keep != Keep::Project,
         base,
         project: Project {
             thconfig: thconfig.clone(),
@@ -430,6 +441,7 @@ enum Quiet {
 struct Loader<'c> {
     cache: &'c mut ProjectCache,
     keep_trees: bool,
+    keep_links: bool,
     base: PathBuf,
     project: Project,
     seen: HashSet<(PathBuf, FileRole)>,
@@ -437,9 +449,9 @@ struct Loader<'c> {
     search_path: Vec<PathBuf>,
     surveys: Vec<FlatSurvey>,
     trees: Vec<SourceFile>,
-    /// The inclusions resolved; kept with the trees only.
+    /// The inclusions resolved; kept with the links only.
     links: Vec<Link>,
-    /// The survey context of each data file; kept with the trees only.
+    /// The survey context of each data file; kept with the links only.
     contexts: Vec<FileContext>,
 }
 
@@ -710,7 +722,7 @@ impl Loader<'_> {
             summary
         };
         self.add_file(path, FileRole::Data);
-        if self.keep_trees {
+        if self.keep_links {
             let surveys = self.survey_path(parent);
             self.contexts.push(FileContext {
                 file: path.to_path_buf(),
@@ -862,7 +874,7 @@ impl Loader<'_> {
                             self.project.shadowing.push(path);
                         }
                     }
-                    if self.keep_trees {
+                    if self.keep_links {
                         self.links.push(Link {
                             file: file.to_path_buf(),
                             command: origin.command,
