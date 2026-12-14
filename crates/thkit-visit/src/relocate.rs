@@ -66,6 +66,9 @@ pub fn move_file(corpus: &Corpus, from: &Path, to: &Path) -> Result<Batch, Trans
     let new_folder = parent(&to);
     let mut batch = Batch::default();
     batch.move_file(&from, &to);
+    if let Some(reason) = finds_a_missing_inclusion(corpus, &to) {
+        return Err(refuse(reason));
+    }
     let mut trees: HashMap<PathBuf, SourceFile> = HashMap::new();
     let exists_after = |path: &Path| path == to || (path != from && path.is_file());
     for link in &corpus.links {
@@ -255,6 +258,24 @@ fn resolve(
 }
 
 /// The argument that holds the name of a link.
+/// Why a move to `to` would change a project: an inclusion not found today would find the
+/// moved file.
+fn finds_a_missing_inclusion(corpus: &Corpus, to: &Path) -> Option<String> {
+    corpus.projects.iter().find_map(|project| {
+        project
+            .missing
+            .iter()
+            .find(|missing| missing.tried.iter().any(|tried| normalize(tried) == to))
+            .map(|missing| {
+                format!(
+                    "`{}` in {}, not found today, would find the moved file",
+                    missing.name,
+                    corpus.shown(&missing.file)
+                )
+            })
+    })
+}
+
 /// The argument that names the target of a link. `trees` keeps each file parsed once.
 fn link_arg(
     corpus: &Corpus,

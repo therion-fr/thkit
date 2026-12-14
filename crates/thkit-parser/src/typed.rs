@@ -74,7 +74,7 @@ pub fn type_command(command: &Command, file: FileKind, blocks: &[BlockKind]) -> 
                 .map(|index| index + 1)
                 .filter(|&index| index < command.args.len()),
         },
-        "select" if !in_data && has_first => Typed::Select { object: 0 },
+        "select" | "unselect" if !in_data && has_first => Typed::Select { object: 0 },
         "import" if in_data && has_first => Typed::Import { path: 0 },
         "survey" if in_data && has_first => Typed::Survey { id: 0 },
         "scrap" if in_data && has_first => Typed::Scrap { id: 0 },

@@ -59,6 +59,7 @@ The command refuses a move if:
 - the new path is outside the repository, or exists;
 - Therion would find another file first under the new name;
 - another inclusion would find the moved file before the file that it finds today;
+- an inclusion not found today would find the moved file;
 - a joined line (`\` at the end of a line) cuts a path to fix.
 
 ## `thkit rename-survey`
@@ -103,7 +104,8 @@ centreline and the CRC of each output:
 
 The comparison fails and writes nothing if the project reads none of the files that the change
 touches, if the project gives no shot, if an output of the project is outside the repository,
-or if a symbolic link of the repository leads out of it.
+if a symbolic link of the repository leads out of it, or if the project names a file of the
+repository by an absolute path. The Docker container of the comparison runs without network.
 
 Run `--compare` only on a repository that you trust. Therion runs the commands that the project
 gives it, for example a `system` command of a layout.

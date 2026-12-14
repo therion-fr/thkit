@@ -261,6 +261,123 @@ fn refuses_a_comparison_that_proves_nothing_or_leaves_the_repository() {
     assert_eq!(outside.read("x.txt"), "x\n");
 }
 
+/// Links inside the repository are copied, and a work folder inside the repository is not
+/// copied into itself.
+#[cfg(unix)]
+#[test]
+fn compares_with_links_inside_and_a_work_folder_inside() {
+    let tree = repository();
+    std::os::unix::fs::symlink("data", tree.path("alias")).unwrap();
+    std::os::unix::fs::symlink(tree.path("data"), tree.path("absolute")).unwrap();
+    tree.write("tmp/.keep", b"");
+    let tools = TempTree::new("cli-fake-therion", &[]);
+    let therion = fake_therion(&tools, Fake::Same);
+    let output = Command::cargo_bin("thkit")
+        .unwrap()
+        .current_dir(tree.root())
+        .env("TMPDIR", tree.path("tmp"))
+        .args([
+            "move",
+            "data/a.th",
+            "b.th",
+            "--compare",
+            "thconfig",
+            "--therion",
+            &therion,
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("identical: 1 shots\n"), "{text}");
+    assert!(tree.path("b.th").is_file());
+    // The work folder is removed.
+    assert_eq!(std::fs::read_dir(tree.path("tmp")).unwrap().count(), 1);
+}
+
+/// A project that names a file of the repository by an absolute path, and a Docker image that
+/// looks like an option: no comparison.
+#[cfg(unix)]
+#[test]
+fn refuses_absolute_paths_and_a_bad_image() {
+    let tree = repository();
+    let root = tree.root().display().to_string();
+    tree.write(
+        "cave.th",
+        format!("survey cave\n  input {root}/data/a\nendsurvey\n").as_bytes(),
+    );
+    let tools = TempTree::new("cli-fake-therion", &[]);
+    let therion = fake_therion(&tools, Fake::Same);
+    let before = snapshot(&tree);
+    let (ok, text) = thkit(
+        &tree,
+        &[
+            "rename-survey",
+            "a.cave",
+            "b",
+            "--compare",
+            "thconfig",
+            "--therion",
+            &therion,
+        ],
+    );
+    assert!(!ok);
+    assert!(
+        text.ends_with(
+            "error: cave.th names a file of the repository by an absolute path: no comparison\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(snapshot(&tree), before);
+
+    let tree = repository();
+    let root = tree.root().display().to_string();
+    tree.write(
+        "thconfig",
+        format!("source cave.th\nexport map -o {root}/plan.pdf\n").as_bytes(),
+    );
+    let (ok, text) = thkit(
+        &tree,
+        &[
+            "move",
+            "data/a.th",
+            "b.th",
+            "--compare",
+            "thconfig",
+            "--therion",
+            &therion,
+        ],
+    );
+    assert!(!ok);
+    assert!(
+        text.ends_with(
+            "error: thconfig names a file of the repository by an absolute path: no comparison\n"
+        ),
+        "{text}"
+    );
+
+    let tree = repository();
+    let before = snapshot(&tree);
+    let (ok, text) = thkit(
+        &tree,
+        &[
+            "move",
+            "data/a.th",
+            "b.th",
+            "--compare",
+            "thconfig",
+            "--docker-image=-v/:/x",
+        ],
+    );
+    assert!(!ok);
+    assert!(
+        text.ends_with("error: the Docker image `-v/:/x` is not a name of an image\n"),
+        "{text}"
+    );
+    assert_eq!(snapshot(&tree), before);
+}
+
 /// A relative `--therion` names a program from the current folder, not from the copy.
 #[cfg(unix)]
 #[test]

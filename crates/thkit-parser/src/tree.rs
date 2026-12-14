@@ -153,7 +153,7 @@ pub enum Typed {
         /// The coordinate system.
         system: usize,
     },
-    /// `select <object> …`.
+    /// `select <object> …` or `unselect <object> …`.
     Select {
         /// The object.
         object: usize,

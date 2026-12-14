@@ -214,3 +214,20 @@ fn a_rename_in_the_same_folder_keeps_the_own_paths() {
          data/a.th:1\n  - input ./a.th2\n  + input b.th2\n"
     );
 }
+
+/// An inclusion not found today would find the moved file: the move is refused.
+#[test]
+fn refuses_a_move_that_a_missing_inclusion_would_find() {
+    let tree = project();
+    tree.write(
+        "cave.th",
+        b"survey cave\n  input data/a\n  input data/b\n  input data/c\nendsurvey\n",
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let error = move_file(&corpus, "data/b.th".as_ref(), "data/c.th".as_ref()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "cannot move data/b.th to data/c.th: `data/c` in cave.th, not found today, would find \
+         the moved file"
+    );
+}

@@ -469,9 +469,17 @@ impl Plan {
                 folders.extend(missing.into_iter().rev());
             }
             // `create_new` fails if the path exists, and never follows a link placed there.
-            let result = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            // The temporary file never holds wider permissions than the file that it replaces.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+                let mode = std::fs::metadata(place(&file.from))
+                    .map_or(0o600, |meta| meta.permissions().mode() & 0o777);
+                options.mode(mode);
+            }
+            let result = options
                 .open(&temporary)
                 .map_err(|error| {
                     let message = format!("{}: {error}", temporary.display());

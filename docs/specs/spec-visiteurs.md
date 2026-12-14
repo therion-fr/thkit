@@ -116,7 +116,8 @@ Vocabulaire :
     lignes) ;
   - un candidat que Therion essaie avant le nouveau chemin existe déjà (S-18) ;
   - une autre inclusion trouverait le fichier déplacé avant sa cible actuelle. Ce contrôle compare
-    les candidats de l'inclusion sans lire le disque.
+    les candidats de l'inclusion sans lire le disque ;
+  - une inclusion introuvable aujourd'hui trouverait le fichier déplacé.
 
 ## Renommer un `survey`
 
@@ -153,14 +154,18 @@ Vocabulaire :
   - le lot change un fichier hors du dépôt : les copies ne le contiennent pas ;
   - le projet ne lit aucun fichier que le lot change : la comparaison ne prouverait rien ;
   - une sortie du projet est hors du dépôt : Therion l'écrirait hors des copies ;
-  - un lien symbolique du dépôt mène hors du dépôt : Therion pourrait écrire à travers lui.
+  - un lien symbolique du dépôt mène hors du dépôt : Therion pourrait écrire à travers lui ;
+  - le projet nomme un fichier du dépôt par un chemin absolu (inclusion, sortie d'un `export`) :
+    dans une copie, Therion lirait ou écrirait le fichier du dépôt.
 
-  Dans les copies, un lien absolu qui vise le dépôt vise la copie. Le comparateur crée dans
+  Dans les copies, un lien absolu qui vise le dépôt vise la copie. Un dossier de travail placé
+  dans le dépôt n'est pas copié. Le comparateur crée dans
   chaque copie le dossier de chaque sortie déclarée : Therion ne le crée pas. Il écrit dans le
   dossier du `thconfig` une configuration d'enveloppe : elle charge le `thconfig` par `input` et
   ajoute l'export `database` au format CSV. Therion tourne avec `--reproducible-output` et
   `--generate-output-crc`.
 - **V-22** La commande Therion est un paramètre : un programme local ou l'image Docker du dépôt.
+  Le conteneur tourne sans réseau. Un nom d'image qui commence par `-` est refusé.
 - **V-23** Le comparateur compare :
 
   1. la polygonale : les visées de l'export `database` (stations, longueur, azimut, pente), le

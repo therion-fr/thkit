@@ -52,6 +52,13 @@ pub enum CompareError {
     /// The project does not read any file that the batch changes.
     #[error("{0} reads none of the files that the change touches: no comparison")]
     NotCovered(String),
+    /// The project names a file by an absolute path into the repository: in a copy, Therion
+    /// would read or write the file of the repository, not the file of the copy.
+    #[error("{0} names a file of the repository by an absolute path: no comparison")]
+    Absolute(String),
+    /// The Docker image is not a name of an image.
+    #[error("the Docker image `{0}` is not a name of an image")]
+    Image(String),
     /// The project gives no shot: equal centrelines would prove nothing.
     #[error("{0} gives no shot: no comparison")]
     NoShot(String),
@@ -162,30 +169,14 @@ pub fn compare(
         .strip_prefix(&corpus.root)
         .map_err(|_| CompareError::Outside(thconfig.display().to_string()))?
         .to_path_buf();
-    let project = corpus
-        .projects
-        .iter()
-        .filter(|project| project.thconfig == thconfig);
-    let covered = project
-        .clone()
-        .flat_map(|project| project.files.iter())
-        .any(|file| plan.files.iter().any(|planned| planned.from == file.path));
-    if !covered {
-        return Err(CompareError::NotCovered(corpus.shown(thconfig)));
-    }
-    if let Some(export) = project
-        .flat_map(|project| project.exports.iter())
-        .find(|export| !normalize(&export.output).starts_with(&corpus.root))
-    {
-        return Err(CompareError::Output(export.output.display().to_string()));
-    }
+    check_project(corpus, thconfig, plan)?;
     let before = work.join("before");
     let after = work.join("after");
     for side in [&before, &after] {
         if side.exists() {
             std::fs::remove_dir_all(side).map_err(io(format!("remove {}", side.display())))?;
         }
-        copy_tree(&corpus.root, side, (&corpus.root, side))?;
+        copy_tree(&corpus.root, side, (&corpus.root, side), work)?;
     }
     plan.write_under(&after)
         .map_err(io(format!("write the batch in {}", after.display())))?;
@@ -291,8 +282,12 @@ fn run(
             command
         }
         Therion::Docker { image } => {
+            if image.starts_with('-') {
+                return Err(CompareError::Image(image.clone()));
+            }
             let mut command = Command::new("docker");
-            command.args(["run", "--rm"]);
+            // Therion needs no network.
+            command.args(["run", "--rm", "--network", "none"]);
             if let Some(user) = owner(root) {
                 command.args(["-u", &user]);
             }
@@ -375,8 +370,81 @@ fn missing(sorted: &[String], other: &[String]) -> Vec<String> {
     out
 }
 
+/// Refuses a comparison that would prove nothing, or let Therion write out of the copies.
+fn check_project(corpus: &Corpus, thconfig: &Path, plan: &Plan) -> Result<(), CompareError> {
+    let project = corpus
+        .projects
+        .iter()
+        .filter(|project| project.thconfig == thconfig);
+    let covered = project
+        .clone()
+        .flat_map(|project| project.files.iter())
+        .any(|file| plan.files.iter().any(|planned| planned.from == file.path));
+    if !covered {
+        return Err(CompareError::NotCovered(corpus.shown(thconfig)));
+    }
+    if let Some(export) = project
+        .flat_map(|project| project.exports.iter())
+        .find(|export| !normalize(&export.output).starts_with(&corpus.root))
+    {
+        return Err(CompareError::Output(export.output.display().to_string()));
+    }
+    check_absolute(corpus, thconfig)?;
+    Ok(())
+}
+
+/// Refuses a project that names a file of the repository by an absolute path: an inclusion, or
+/// the output of an export.
+fn check_absolute(corpus: &Corpus, thconfig: &Path) -> Result<(), CompareError> {
+    let projects: Vec<_> = corpus
+        .projects
+        .iter()
+        .filter(|project| project.thconfig == thconfig)
+        .collect();
+    let in_project = |path: &Path| {
+        projects
+            .iter()
+            .any(|project| project.files.iter().any(|file| file.path == path))
+    };
+    for link in &corpus.links {
+        if in_project(&link.file)
+            && Path::new(&link.name).is_absolute()
+            && link.target.starts_with(&corpus.root)
+        {
+            return Err(CompareError::Absolute(corpus.shown(&link.file)));
+        }
+    }
+    for project in &projects {
+        for file in &project.files {
+            if file.role != thkit_parser::FileRole::Config {
+                continue;
+            }
+            let tree = corpus.tree(&file.path).map_err(|error| CompareError::Io {
+                action: format!("read {}", corpus.shown(&file.path)),
+                source: std::io::Error::other(error.to_string()),
+            })?;
+            for (_, command) in tree.commands() {
+                let absolute = command.name == "export"
+                    && command.args.windows(2).any(|pair| {
+                        matches!(pair[0].text.as_str(), "-o" | "-output")
+                            && Path::new(&pair[1].text).is_absolute()
+                    });
+                if absolute {
+                    return Err(CompareError::Absolute(corpus.shown(&file.path)));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Copies `from` to `to`; `roots` are the root of the repository and the root of the copy.
-fn copy_tree(from: &Path, to: &Path, roots: (&Path, &Path)) -> Result<(), CompareError> {
+fn copy_tree(
+    from: &Path,
+    to: &Path,
+    roots: (&Path, &Path),
+    work: &Path,
+) -> Result<(), CompareError> {
     std::fs::create_dir_all(to).map_err(io(format!("create {}", to.display())))?;
     let entries = std::fs::read_dir(from).map_err(io(format!("list {}", from.display())))?;
     for entry in entries {
@@ -386,12 +454,16 @@ fn copy_tree(from: &Path, to: &Path, roots: (&Path, &Path)) -> Result<(), Compar
             continue;
         }
         let source = entry.path();
+        // A work folder inside the repository is not copied into itself.
+        if source == work {
+            continue;
+        }
         let target = to.join(&name);
         let kind = entry
             .file_type()
             .map_err(io(format!("read {}", source.display())))?;
         if kind.is_dir() {
-            copy_tree(&source, &target, roots)?;
+            copy_tree(&source, &target, roots, work)?;
         } else if kind.is_symlink() {
             copy_link(&source, &target, roots)?;
         } else {

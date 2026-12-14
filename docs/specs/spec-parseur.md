@@ -108,7 +108,7 @@ Vocabulaire :
   | `join <objets>` | références d'objets, jusqu'à la première option | 2, `join` |
   | `fix <station>` | référence de station | 2, `centreline` |
   | `cs <système>` | système de coordonnées | 2 et 3, `cs` |
-  | `select <objet>` | référence d'objet | 3, `select` |
+  | `select <objet>`, `unselect <objet>` | référence d'objet | 3, `select` |
   | `bitmap <fichier>` | chemin, dans un bloc `surface` | 2, `surface` |
   | `map-image <x> <y> <ancrage> <fichier>` | chemin, dans un `layout` | 3, `layout` |
 

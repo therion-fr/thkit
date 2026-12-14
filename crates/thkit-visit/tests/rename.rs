@@ -133,3 +133,24 @@ fn refuses_to_rewrite_an_unreadable_byte() {
     );
     assert_eq!(tree.read_bytes("cave.th"), before);
 }
+
+/// `unselect` names an object as `select` does.
+#[test]
+fn renames_in_unselect() {
+    let tree = project();
+    tree.write(
+        "thconfig",
+        b"source cave.th\nselect plan@part.cave\nunselect m1@b.part.cave\n",
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let plan = rename_survey(&corpus, "b.part.cave", "bb")
+        .unwrap()
+        .plan(&corpus)
+        .unwrap();
+    assert!(
+        plan.report()
+            .contains("thconfig:3\n  - unselect m1@b.part.cave\n  + unselect m1@bb.part.cave\n"),
+        "{}",
+        plan.report()
+    );
+}
