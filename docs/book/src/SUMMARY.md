@@ -6,6 +6,7 @@
 
 - [The image in the CI of a survey repository](user/ci.md)
 - [`thkit status`: what thkit sees in a repository](user/status.md)
+- [`thkit inspect`, `thkit move`, `thkit rename-survey`](user/visit.md)
 
 # Guide développeur
 
@@ -13,5 +14,6 @@
 - [Qualité](developpeur/qualite.md)
 - [Intégration continue et image Docker](developpeur/ci.md)
 - [Le parseur Therion](developpeur/parseur.md)
+- [Les visiteurs de l'arbre](developpeur/visiteurs.md)
 - [Tests d'intégration locaux](developpeur/integration.md)
 - [Publier une version](developpeur/publier.md)
