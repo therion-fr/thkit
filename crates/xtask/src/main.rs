@@ -2,13 +2,24 @@
 //!
 //! - `therion-version`: the `Dockerfile` builds the version of Therion that the parser follows
 //!   (`thkit_parser::THERION_VERSION`).
+//! - `reader-check`: local integration test of the reader against Therion, on a survey
+//!   repository (see `reader_check`).
+//! - `tracking-trial`: trial of the tracking issue on a test repository of the forge (see
+//!   `tracking_trial`).
+
+mod reader_check;
+mod tracking_trial;
 
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: cargo xtask <task>
 
 tasks:
-  therion-version   check that the Dockerfile builds the Therion version of the parser";
+  therion-version   check that the Dockerfile builds the Therion version of the parser
+  reader-check <repository> [--exclude <folder>]... [--image <image>] [--jobs <n>]
+                    compare the files that the reader reaches with those that Therion opens
+  tracking-trial <owner/name>
+                    run the tracking issue on a test repository of the forge (GITEA_TOKEN)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,6 +30,10 @@ fn main() -> ExitCode {
         .as_slice()
     {
         ["therion-version"] => therion_version(),
+        ["tracking-trial", repository] => tracking_trial::run(repository),
+        ["reader-check", rest @ ..] => {
+            reader_check::Options::parse(rest).and_then(|options| reader_check::run(&options))
+        }
         _ => Err(USAGE.to_owned()),
     };
     match result {

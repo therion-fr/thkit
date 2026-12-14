@@ -1,5 +1,10 @@
 # cargo-nextest configuration.
 
+[profile.default]
+# A test that hangs (a mock server waiting for a request that never comes) fails after 2 minutes
+# instead of blocking the run.
+slow-timeout = { period = "30s", terminate-after = 4 }
+
 [profile.ci]
 # In CI: run every test even after a failure, and write a JUnit report
 # (target/nextest/ci/junit.xml). The CI does not publish it as an artifact yet.

@@ -11,5 +11,9 @@ readme.workspace = true
 categories.workspace = true
 keywords.workspace = true
 
+[dependencies]
+encoding_rs.workspace = true
+thiserror.workspace = true
+
 [lints]
 workspace = true

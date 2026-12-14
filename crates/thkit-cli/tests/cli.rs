@@ -1,4 +1,4 @@
-//! The `thkit` binary answers `-V`, `--version` and `--help`.
+//! The `thkit` binary: versions, help, and the command `status`.
 
 // A helper of an integration test is not a `#[test]` function: clippy.toml does not exempt it.
 #![allow(
@@ -39,4 +39,165 @@ fn long_version_adds_the_therion_syntax() {
 #[test]
 fn help_succeeds() {
     assert!(stdout_of("--help").contains("Usage: thkit"));
+}
+
+/// A survey repository in a temporary folder.
+struct Survey(std::path::PathBuf);
+
+impl Survey {
+    fn new(name: &str, files: &[(&str, &str)]) -> Self {
+        let root = std::env::temp_dir().join(format!("thkit-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (path, text) in files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        Self(root)
+    }
+
+    /// `thkit status` on the repository, with only the forge variables given.
+    fn status(&self, forge: &[(&str, &str)]) -> std::process::Output {
+        let mut command = Command::cargo_bin("thkit").unwrap();
+        command.args(["status", "--repo"]).arg(&self.0);
+        for name in [
+            "GITHUB_SERVER_URL",
+            "GITHUB_REPOSITORY",
+            "GITEA_TOKEN",
+            "NGKARST_URL",
+            "NGKARST_TOKEN",
+        ] {
+            command.env_remove(name);
+        }
+        command.envs(forge.iter().copied());
+        command.output().unwrap()
+    }
+}
+
+impl Drop for Survey {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+const SURVEY: &[(&str, &str)] = &[
+    (
+        ".thkit.toml",
+        "[ngkarst]\nurl = \"https://scasse.ngkarst.example\"\n[scan]\nexclude = [\"old\"]\n",
+    ),
+    (
+        "zone/P9/cavite.thconfig",
+        "input ../../layout.thconfig\nsource cavite\nexport map -o ../p9.pdf\nexport model\n",
+    ),
+    ("zone/P9/cavite.th", "input data/gone\n"),
+    ("layout.thconfig", "layout l\nendlayout\n"),
+    ("old/thconfig", "source x\n"),
+];
+
+#[test]
+fn status_lists_projects_files_exports_and_missing_inclusions() {
+    let survey = Survey::new("status", SURVEY);
+    let output = survey.status(&[]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    for expected in [
+        "ngkarst: https://scasse.ngkarst.example (.thkit.toml)",
+        "projects: 1, fragments: 1",
+        "  fragment layout.thconfig",
+        "\nzone/P9/cavite.thconfig\n  exports: 2\n",
+        "    map plan pdf -> zone/p9.pdf\n",
+        "    model loch -> zone/P9/cave.lox (default name)\n",
+        "  files: 3\n    zone/P9/cavite.thconfig\n    layout.thconfig\n    zone/P9/cavite.th\n",
+        "    zone/P9/cavite.th:1: `data/gone` not found\n",
+        "tracking issue: not read (no forge: set GITHUB_SERVER_URL)",
+    ] {
+        assert!(stdout.contains(expected), "{expected:?} not in:\n{stdout}");
+    }
+    assert!(!stdout.contains("old/thconfig"), "{stdout}");
+}
+
+#[test]
+fn status_reads_the_tracking_issue_without_changing_it() {
+    use thkit_testkit::http::{MockServer, Reply};
+    let survey = Survey::new("tracking", SURVEY);
+    let body = "<!-- thkit:tracking-issue v1 -->\n## Links\n\n| thconfig | Cavity | Do not publish | Last run |\n\
+                |---|---|---|---|\n| `zone/P9/cavite.thconfig` | 0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09 | [x] | ok |\n\
+                \n## Proposals\n\n## State\n\nLast processed commit: none\n";
+    let issue = serde_json::json!([{
+        "number": 12, "title": "thkit", "body": body,
+        "html_url": "https://forge/o/r/issues/12", "updated_at": "t"
+    }]);
+    let server = MockServer::start(vec![
+        Reply::json(200, &issue.to_string()),
+        Reply::json(200, "[]"),
+    ]);
+    let output = survey.status(&[
+        ("GITHUB_SERVER_URL", server.url()),
+        ("GITHUB_REPOSITORY", "o/r"),
+        ("GITEA_TOKEN", "secret-token"),
+    ]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(
+            "tracking issue: #12 https://forge/o/r/issues/12\n  links: 1\n    zone/P9/cavite.thconfig: \
+             cavity 0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09, not published, last run: ok\n"
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("secret-token"));
+    let requests = server.finish();
+    assert!(
+        requests.iter().all(|request| request.method == "GET"),
+        "{requests:?}"
+    );
+}
+
+#[test]
+fn status_stops_on_a_broken_tracking_issue() {
+    use thkit_testkit::http::{MockServer, Reply};
+    let survey = Survey::new("broken", SURVEY);
+    let issue = serde_json::json!([{
+        "number": 3, "title": "thkit", "body": "<!-- thkit:tracking-issue v1 -->\n## Links\n\n| x |\n",
+        "html_url": "https://forge/o/r/issues/3", "updated_at": "t"
+    }]);
+    let server = MockServer::start(vec![
+        Reply::json(200, &issue.to_string()),
+        Reply::json(200, "[]"),
+    ]);
+    let output = survey.status(&[
+        ("GITHUB_SERVER_URL", server.url()),
+        ("GITHUB_REPOSITORY", "o/r"),
+        ("GITEA_TOKEN", "t"),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stderr),
+        "error: tracking issue, line 4: the header of the table is not the expected one: `| x |` \
+         (https://forge/o/r/issues/3)\n"
+    );
+}
+
+#[test]
+fn status_names_an_unknown_configuration_key() {
+    let survey = Survey::new("config", &[(".thkit.toml", "[scan]\nexcludes = []\n")]);
+    let output = survey.status(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(stderr.starts_with("error: invalid "), "{stderr}");
+    assert!(stderr.contains("unknown field `excludes`"), "{stderr}");
+}
+
+#[test]
+fn a_usage_error_exits_with_2() {
+    let output = Command::cargo_bin("thkit")
+        .unwrap()
+        .args(["status", "--nope"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
 }

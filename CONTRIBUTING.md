@@ -59,7 +59,7 @@ Closes #<n>
 ```
 
 - Types : `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
-- Portées : `parser`, `cli`, `testkit`, `xtask`, `ci`, `docker`, `docs`.
+- Portées : `parser`, `ngkarst`, `forge`, `cli`, `testkit`, `xtask`, `ci`, `docker`, `docs`.
 - Exemple : `feat(parser): lossless reader of survey blocks`.
 - Le titre de la PR suit le même format : il devient le message du commit sur `main`.
 - Aucune mention d'un outil d'IA, aucune ligne `Co-Authored-By` de ce type.

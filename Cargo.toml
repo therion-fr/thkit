@@ -19,9 +19,16 @@ keywords = ["caving", "therion", "survey", "parser"]
 # An entry is only added when a crate actually needs it.
 [workspace.dependencies]
 thkit-parser = { path = "crates/thkit-parser", version = "0.1.0" }
+thkit-forge = { path = "crates/thkit-forge", version = "0.1.0" }
 # Test support, not published.
 thkit-testkit = { path = "crates/thkit-testkit" }
 clap = { version = "4.6", features = ["derive"] }
+encoding_rs = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 # Test-only dependencies.
 assert_cmd = "2"
 

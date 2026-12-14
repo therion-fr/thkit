@@ -1,5 +1,7 @@
-//! Test support of thkit, not published: paths of the repository, and later the Therion
-//! projects of the tests.
+//! Test support of thkit, not published: paths of the repository, a local HTTP server for the
+//! clients, and later the Therion projects of the tests.
+
+pub mod http;
 
 use std::path::{Path, PathBuf};
 

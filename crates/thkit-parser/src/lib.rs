@@ -1,9 +1,25 @@
-//! Lossless parser of Therion projects.
+//! Parser of Therion projects.
 //!
-//! The parser reads a Therion project (a `thconfig` and the files it sources) into a syntax
-//! tree that keeps every byte of the input, so that a visitor can rewrite one command and leave
-//! the rest of the file untouched. It lands with issue #5; this crate only names the version of
-//! Therion whose syntax it follows.
+//! For now the crate holds a minimal reader (issue #2): it follows `input`, `source`, `encoding`
+//! and `export` the way Therion 6.4.1 does, and gives the files that a `thconfig` reaches, the
+//! inclusions that it cannot find, the reverse graph from files to projects, and the exports.
+//! The structural parser of issue #5 replaces the reader with the same results. The rules are
+//! those of `docs/specs/spec-outil-socle.md` (S-01 to S-18).
+
+pub mod export;
+pub mod paths;
+pub mod project;
+pub mod repository;
+pub mod text;
+
+pub use export::{Export, ExportKind};
+pub use project::{
+    Diagnostic, FileRole, MissingInclude, Project, ProjectFile, ReadError, read_project,
+};
+pub use repository::{
+    Repository, ReverseGraph, ScanError, declares_a_source, is_backup_name, is_thconfig_name,
+    scan_repository,
+};
 
 /// Version of Therion whose syntax the parser follows.
 ///

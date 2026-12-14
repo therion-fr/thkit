@@ -8,3 +8,11 @@ extend-exclude = [
     "*.md",
     ".gitea/ISSUE_TEMPLATE/**",
 ]
+
+[default.extend-words]
+# Extension of the Therion map files (`export map -fmt thm`).
+thm = "thm"
+# French for "copy": names of backup copies (`thconfig - Copie`).
+Copie = "Copie"
+# `café` cut after its last ASCII byte, as Therion trims it (test of the line reader).
+caf = "caf"
