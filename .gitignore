@@ -1,0 +1,28 @@
+# --- Rust ---
+/target/
+**/*.rs.bk
+*.profraw
+*.profdata
+lcov.info
+cobertura.xml
+
+# --- Python (tools) ---
+__pycache__/
+*.py[cod]
+
+# --- Editors and OS ---
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+.DS_Store
+
+# --- Generated documentation ---
+/docs/book/book/
+mdbook.log
+
+# --- Therion outputs of local trials ---
+*.log
+*.lox
+*.th2.bak
