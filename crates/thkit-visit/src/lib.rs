@@ -4,13 +4,16 @@
 //! - [`visit`]: the [`Visitor`] trait and the traversals, file by file or by survey tree.
 //! - [`inventory`]: the inventory of surveys, scraps and maps.
 //! - [`edit`]: edits and moves, applied together, with a dry run.
+//! - [`relocate`]: move or rename a file, with the paths that name it.
 
 pub mod corpus;
 pub mod edit;
 pub mod inventory;
+pub mod relocate;
 pub mod visit;
 
 pub use corpus::{Corpus, CorpusError};
 pub use edit::{Batch, ChangedLine, Edit, EditError, Move, Plan, PlannedFile, quote};
 pub use inventory::{Inventory, Object, ObjectKind};
+pub use relocate::{TransformError, move_file};
 pub use visit::{Context, Visitor, walk_file, walk_files, walk_surveys};
