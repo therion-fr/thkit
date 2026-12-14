@@ -50,8 +50,9 @@ A new path keeps the form of the old one: relative to the same folder, with `/`,
 The command refuses a move if:
 
 - the file is a configuration file;
-- the new path exists;
+- the new path is outside the repository, or exists;
 - Therion would find another file first under the new name;
+- another inclusion would find the moved file before the file that it finds today;
 - a joined line (`\` at the end of a line) cuts a path to fix.
 
 ## `thkit rename-survey`
@@ -94,6 +95,7 @@ centreline and the CRC of each output:
 | `same centreline` | same shots; some outputs change, for example the names in a model |
 | `different` | the shots change: the command writes nothing and fails |
 
+The comparison refuses a change of a file outside the repository: the copies do not hold it.
 A survey rename gives `same centreline`: the `.lox` model, the SVG and the survey list carry the
 names. `--therion <program>` chooses the Therion program; `--docker-image <image>` runs the
 Therion of an image, for example the image of thkit.

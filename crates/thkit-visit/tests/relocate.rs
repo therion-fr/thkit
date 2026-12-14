@@ -134,3 +134,29 @@ fn keeps_absolute_names_absolute_and_untouched() {
         )
     );
 }
+
+#[test]
+fn refuses_a_move_that_would_shadow_another_inclusion() {
+    let tree = project();
+    // `input c` of `data/b.th` finds `c.th` at the root through the search path. Therion tries
+    // the folder `data` first: after a move of `data/a.th` to `data/c.th`, it would find the
+    // moved file instead.
+    tree.write("data/b.th", b"survey b\nendsurvey\ninput c\n");
+    tree.write("c.th", b"survey c\nendsurvey\n");
+    tree.write("thconfig", b"source cave.th\n");
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let link = corpus
+        .links
+        .iter()
+        .find(|link| link.name == "c")
+        .expect("the inclusion `input c` is resolved");
+    let target = corpus.shown(&link.target);
+    let error = move_file(&corpus, "data/a.th".as_ref(), "data/c.th".as_ref()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "cannot move data/a.th to data/c.th: `input c` in data/b.th would find the moved \
+             file before {target}"
+        )
+    );
+}

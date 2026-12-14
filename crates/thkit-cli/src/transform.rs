@@ -72,7 +72,7 @@ pub(crate) fn run(
             None => Therion::Program(options.therion.clone()),
         };
         let thconfig = absolute(&options.repo.join(thconfig))?;
-        let work = std::env::temp_dir().join(format!("thkit-compare-{}", std::process::id()));
+        let work = work_folder()?;
         let result = compare(&corpus, &thconfig, &plan, &renames, &therion, &work);
         let _ = std::fs::remove_dir_all(&work);
         let comparison = result?;
@@ -88,6 +88,37 @@ pub(crate) fn run(
         writeln!(out, "written: {} files", plan.files.len())?;
     }
     Ok(())
+}
+
+/// A new folder for the copies of the comparator, created by this process alone: its name is not
+/// known in advance, the creation fails if it exists, and only the user can open it.
+fn work_folder() -> Result<PathBuf, Error> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    let mut last = None;
+    for attempt in 0..16_u32 {
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&(std::process::id(), attempt), &mut hasher);
+        std::hash::Hash::hash(&std::time::SystemTime::now(), &mut hasher);
+        // `RandomState` holds random keys: the name cannot be guessed.
+        let random = std::hash::BuildHasher::hash_one(
+            &std::collections::hash_map::RandomState::new(),
+            std::hash::Hasher::finish(&hasher),
+        );
+        let folder = std::env::temp_dir().join(format!("thkit-compare-{random:016x}"));
+        match builder.create(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => last = Some(error),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(last
+        .unwrap_or_else(|| std::io::Error::other("cannot create a work folder"))
+        .into())
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, Error> {

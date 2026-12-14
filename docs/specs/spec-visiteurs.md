@@ -77,7 +77,9 @@ Vocabulaire :
 - **V-13** L'écriture d'un lot écrit d'abord chaque fichier modifié ou déplacé dans un fichier
   temporaire voisin. Si une de ces écritures échoue, elle retire les fichiers temporaires : aucun
   fichier du corpus ne change. Sinon, chaque fichier temporaire remplace son fichier, puis
-  l'écriture retire l'ancien chemin de chaque fichier déplacé. Elle peut écrire sous une autre
+  l'écriture retire l'ancien chemin de chaque fichier déplacé. Si cette deuxième phase échoue,
+  l'écriture retire les fichiers temporaires restants, et l'erreur liste les fichiers déjà
+  changés. Elle peut écrire sous une autre
   racine que celle du corpus : le comparateur s'en sert.
 
 ## Déplacer ou renommer un fichier
@@ -96,9 +98,14 @@ Vocabulaire :
   le même suffixe.
 - **V-16** Les chemins relatifs écrits dans le fichier déplacé et résolus depuis son dossier
   changent pour viser les mêmes fichiers depuis le nouveau dossier.
-- **V-17** Le déplacement est refusé si un chemin à corriger ne peut pas s'écrire à sa place
-  (argument coupé par une jonction de lignes), ou si un candidat que Therion essaie avant le
-  nouveau chemin existe déjà (S-18).
+- **V-17** Le déplacement est refusé dans ces cas :
+
+  - le nouveau chemin est hors du dépôt ;
+  - un chemin à corriger ne peut pas s'écrire à sa place (argument coupé par une jonction de
+    lignes) ;
+  - un candidat que Therion essaie avant le nouveau chemin existe déjà (S-18) ;
+  - une autre inclusion trouverait le fichier déplacé avant sa cible actuelle. Ce contrôle compare
+    les candidats de l'inclusion sans lire le disque.
 
 ## Renommer un `survey`
 
@@ -129,10 +136,12 @@ Vocabulaire :
 ## Comparateur
 
 - **V-21** Le comparateur compile un projet deux fois avec Therion, avant et après un lot, dans
-  deux copies du dépôt. Il crée dans chaque copie le dossier de chaque sortie déclarée : Therion
-  ne le crée pas. Il écrit dans le dossier du `thconfig` une configuration d'enveloppe : elle
-  charge le `thconfig` par `input` et ajoute l'export `database` au format CSV. Therion tourne
-  avec `--reproducible-output` et `--generate-output-crc`.
+  deux copies du dépôt, dans un dossier de travail qu'il crée seul (nom imprévisible, mode 0700).
+  Il refuse un lot qui change un fichier hors du dépôt : les copies ne le contiennent pas. Il
+  crée dans chaque copie le dossier de chaque sortie déclarée : Therion ne le crée pas. Il écrit
+  dans le dossier du `thconfig` une configuration d'enveloppe : elle charge le `thconfig` par
+  `input` et ajoute l'export `database` au format CSV. Therion tourne avec
+  `--reproducible-output` et `--generate-output-crc`.
 - **V-22** La commande Therion est un paramètre : un programme local ou l'image Docker du dépôt.
 - **V-23** Le comparateur compare :
 

@@ -116,71 +116,136 @@ fn paths_are_relative_to_the_repository() {
     assert_eq!(tree.read("cave.th"), "survey cave\n  input b\nendsurvey\n");
 }
 
-/// A fake Therion that writes the export `database`: one shot, whose length is the same in both
-/// copies if `same`, else depends on the copy.
+/// What the fake Therion does.
 #[cfg(unix)]
-fn fake_therion(folder: &TempTree, same: bool) -> String {
+#[derive(Clone, Copy)]
+enum Fake {
+    /// The same shot in both copies.
+    Same,
+    /// A shot whose length depends on the copy.
+    Different,
+    /// The same shot, and an output whose CRC depends on the copy.
+    OutputChanges,
+    /// It fails.
+    Fails,
+}
+
+/// A fake Therion that writes the export `database`, in the folder where it runs.
+#[cfg(unix)]
+fn fake_therion(folder: &TempTree, fake: Fake) -> String {
     use std::os::unix::fs::PermissionsExt as _;
-    let length = if same {
-        "1"
-    } else {
-        "$(case \"$PWD\" in */before*) echo 1;; *) echo 2;; esac)"
+    let by_copy = "$(case \"$PWD\" in */before*) echo 1;; *) echo 2;; esac)";
+    let shot = |length: &str| {
+        format!("printf 'From,To,Length(m)\\n1@a,2@a,%s\\n' \"{length}\" > thkit-compare.csv\n")
     };
-    let script = format!(
-        "#!/bin/sh\nprintf 'From,To,Length(m)\\n1@a,2@a,%s\\n' \"{length}\" > thkit-compare.csv\n"
-    );
-    folder.write("therion", script.as_bytes());
+    let body = match fake {
+        Fake::Same => shot("1"),
+        Fake::Different => shot(by_copy),
+        Fake::OutputChanges => format!("{}echo \"{by_copy}\" > out.pdf.crc\n", shot("1")),
+        Fake::Fails => "echo 'therion: error -- broken' > therion.log\nexit 1\n".to_owned(),
+    };
+    folder.write("therion", format!("#!/bin/sh\n{body}").as_bytes());
     let path = folder.path("therion");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path.display().to_string()
+}
+
+/// `thkit move data/a.th b.th --compare thconfig` with a fake Therion.
+#[cfg(unix)]
+fn compared_move(tree: &TempTree, fake: Fake) -> (bool, String) {
+    let tools = TempTree::new("cli-fake-therion", &[]);
+    let therion = fake_therion(&tools, fake);
+    thkit(
+        tree,
+        &[
+            "move",
+            "data/a.th",
+            "b.th",
+            "--compare",
+            "thconfig",
+            "--therion",
+            &therion,
+        ],
+    )
 }
 
 #[cfg(unix)]
 #[test]
 fn compare_writes_only_if_the_centreline_stays() {
     let tree = repository();
-    let tools = TempTree::new("cli-fake-therion", &[]);
-    let same = fake_therion(&tools, true);
-    let (ok, text) = thkit(
-        &tree,
-        &[
-            "move",
-            "data/a.th",
-            "b.th",
-            "--compare",
-            "thconfig",
-            "--therion",
-            &same,
-        ],
-    );
+    let (ok, text) = compared_move(&tree, Fake::Same);
     assert!(ok, "{text}");
     assert!(text.contains("identical: 1 shots\n"), "{text}");
     assert!(tree.path("b.th").is_file());
 
     let tree = repository();
-    let tools = TempTree::new("cli-fake-therion", &[]);
-    let different = fake_therion(&tools, false);
-    let before = snapshot(&tree);
-    let (ok, text) = thkit(
-        &tree,
+    let (ok, text) = compared_move(&tree, Fake::OutputChanges);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("same centreline: 1 shots\n  changed out.pdf.crc 1 2\n"),
+        "{text}"
+    );
+    assert!(tree.path("b.th").is_file());
+
+    for (fake, end) in [
+        (
+            Fake::Different,
+            "error: the centreline changes: nothing written\n",
+        ),
+        (Fake::Fails, "therion: error -- broken\n"),
+    ] {
+        let tree = repository();
+        let before = snapshot(&tree);
+        let (ok, text) = compared_move(&tree, fake);
+        assert!(!ok);
+        assert!(text.ends_with(end), "{text}");
+        assert_eq!(snapshot(&tree), before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_outside_the_repository() {
+    let outer = TempTree::new(
+        "cli-outside",
         &[
-            "move",
-            "data/a.th",
-            "b.th",
+            ("repo/thconfig", b"source cave.th\n"),
+            (
+                "repo/cave.th",
+                b"survey cave\n  input ../shared/x\n  input data/a\nendsurvey\n",
+            ),
+            ("repo/data/a.th", b"survey a\nendsurvey\n"),
+            ("shared/x.th", b"survey x\nendsurvey\n"),
+        ],
+    );
+    let repo = outer.path("repo").display().to_string();
+    let before = snapshot(&outer);
+    // The comparator does not copy a file outside the root: it refuses to change one.
+    let tools = TempTree::new("cli-fake-therion", &[]);
+    let therion = fake_therion(&tools, Fake::Same);
+    let (ok, text) = thkit(
+        &outer,
+        &[
+            "rename-survey",
+            "x.cave",
+            "y",
+            "--repo",
+            &repo,
             "--compare",
             "thconfig",
             "--therion",
-            &different,
+            &therion,
         ],
     );
+    assert!(!ok, "{text}");
+    assert!(text.contains("lies outside the root"), "{text}");
+    assert_eq!(snapshot(&outer), before);
+    // A move out of the repository is refused.
+    let (ok, text) = thkit(&outer, &["move", "data/a.th", "../a.th", "--repo", &repo]);
     assert!(!ok);
     assert!(
-        text.contains("different: 1 shots\n  - 1@a,2@a,1\n  + 1@a,2@a,2\n"),
+        text.contains("the new path lies outside the repository"),
         "{text}"
     );
-    assert!(
-        text.ends_with("error: the centreline changes: nothing written\n"),
-        "{text}"
-    );
-    assert_eq!(snapshot(&tree), before);
+    assert_eq!(snapshot(&outer), before);
 }

@@ -87,22 +87,19 @@ pub fn move_file(corpus: &Corpus, from: &Path, to: &Path) -> Result<Batch, Trans
         } else if link.target == from {
             (link.folders.clone(), link.folder.clone())
         } else {
+            // Another inclusion: the moved file must not come before its target.
+            if shadows(link, &to) {
+                return Err(refuse(format!(
+                    "`{} {}` in {} would find the moved file before {}",
+                    link.command,
+                    link.name,
+                    corpus.shown(&link.file),
+                    corpus.shown(&link.target)
+                )));
+            }
             continue;
         };
-        let strip = |path: String| match path.strip_suffix(link.suffix) {
-            Some(stripped) if !link.suffix.is_empty() => stripped.to_owned(),
-            _ => path,
-        };
-        let name = if link.target != from
-            && (Path::new(&link.name).is_absolute() || folder == link.folder)
-        {
-            // Neither the target nor the folder of the name changes.
-            link.name.clone()
-        } else if Path::new(&link.name).is_absolute() {
-            strip(target.to_string_lossy().into_owned())
-        } else {
-            strip(relative_path(&folder, &target))
-        };
+        let name = new_name(link, &from, &folder, &target);
         if let Some(found) = resolve(&name, &folders, &link.suffixes, exists_after)
             && found != target
         {
@@ -202,6 +199,41 @@ impl Visitor for OwnPaths<'_> {
             }
         }
     }
+}
+
+/// The name that a link writes after the move: the old name if neither its target nor its
+/// folder changes, else the path of the target from the folder, without the suffix that Therion
+/// adds if the old name had none (rule V-15).
+fn new_name(link: &Link, from: &Path, folder: &Path, target: &Path) -> String {
+    let strip = |path: String| match path.strip_suffix(link.suffix) {
+        Some(stripped) if !link.suffix.is_empty() => stripped.to_owned(),
+        _ => path,
+    };
+    let absolute = Path::new(&link.name).is_absolute();
+    if link.target != from && (absolute || folder == link.folder) {
+        link.name.clone()
+    } else if absolute {
+        strip(target.to_string_lossy().into_owned())
+    } else {
+        strip(relative_path(folder, target))
+    }
+}
+
+/// `true` if `path` is a candidate of the link that Therion tries before the target of the link.
+/// The test is lexical: it reads no file.
+fn shadows(link: &Link, path: &Path) -> bool {
+    for folder in &link.folders {
+        for suffix in &link.suffixes {
+            let candidate = normalize(&folder.join(format!("{}{suffix}", link.name)));
+            if candidate == link.target {
+                return false;
+            }
+            if candidate == path {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The first candidate that exists, as Therion searches: each folder, each suffix.

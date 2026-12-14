@@ -387,12 +387,21 @@ impl Plan {
             }
             written.push((temporary, to));
         }
-        for (temporary, to) in &written {
-            std::fs::rename(temporary, to)?;
+        let mut replaced: Vec<&Path> = Vec::new();
+        for (index, (temporary, to)) in written.iter().enumerate() {
+            if let Err(error) = std::fs::rename(temporary, to) {
+                for (temporary, _) in &written[index..] {
+                    let _ = std::fs::remove_file(temporary);
+                }
+                return Err(partial(&error, &replaced));
+            }
+            replaced.push(to);
         }
         for file in &self.files {
-            if file.to != file.from {
-                std::fs::remove_file(place(&file.from))?;
+            if file.to != file.from
+                && let Err(error) = std::fs::remove_file(place(&file.from))
+            {
+                return Err(partial(&error, &replaced));
             }
         }
         Ok(())
@@ -429,10 +438,12 @@ fn line_encodings(file: &SourceFile) -> Vec<(Range<usize>, &'static Encoding)> {
     out
 }
 
+/// The encoding of the line that holds `offset`; the lines are in the order of the file.
 fn encoding_at(lines: &[(Range<usize>, &'static Encoding)], offset: usize) -> &'static Encoding {
+    let index = lines.partition_point(|(span, _)| span.end <= offset);
     lines
-        .iter()
-        .find(|(span, _)| span.contains(&offset))
+        .get(index)
+        .filter(|(span, _)| span.contains(&offset))
         .or_else(|| lines.last())
         .map_or(UTF_8, |(_, encoding)| *encoding)
 }
@@ -464,33 +475,60 @@ fn line_end(bytes: &[u8], offset: usize) -> usize {
         .map_or(bytes.len(), |index| offset + index)
 }
 
+/// The error of a write that stops after some files are replaced: the batch is then partly
+/// applied, and the message says which files changed.
+fn partial(error: &std::io::Error, replaced: &[&Path]) -> std::io::Error {
+    if replaced.is_empty() {
+        return std::io::Error::new(error.kind(), error.to_string());
+    }
+    let list: Vec<String> = replaced
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    std::io::Error::new(
+        error.kind(),
+        format!(
+            "{error}; the batch is partly written, these files changed: {}",
+            list.join(", ")
+        ),
+    )
+}
+
+/// Refuses two edits that overlap (rule V-10), in one pass over the edits sorted by start, then
+/// end: `reach` is the edit with content that ends last so far, `insertion` the last insertion.
 fn check_overlaps(file: &str, bytes: &[u8], edits: &[Resolved]) -> Result<(), EditError> {
-    for (index, a) in edits.iter().enumerate() {
-        for b in &edits[index + 1..] {
-            // Sorted by start: `a` starts first.
-            let overlap = match (a.span.is_empty(), b.span.is_empty()) {
-                (false, false) => b.span.start < a.span.end,
-                (false, true) => a.span.start < b.span.start && b.span.start < a.span.end,
-                (true, false) => false,
-                (true, true) => a.span.start == b.span.start,
+    let mut reach: Option<&Resolved> = None;
+    let mut insertion: Option<&Resolved> = None;
+    for b in edits {
+        let at = b.span.start;
+        let clash = if b.span.is_empty() {
+            reach
+                .filter(|a| a.span.start < at && at < a.span.end)
+                .or(insertion.filter(|a| a.span.start == at))
+        } else {
+            reach.filter(|a| at < a.span.end)
+        };
+        if b.span.is_empty() {
+            insertion = Some(b);
+        } else if reach.is_none_or(|a| b.span.end > a.span.end) {
+            reach = Some(b);
+        }
+        if let Some(a) = clash {
+            let describe = |edit: &Resolved| {
+                let (old, _) = edit
+                    .encoding
+                    .decode_without_bom_handling(&bytes[edit.span.clone()]);
+                let (new, _) = edit.encoding.decode_without_bom_handling(&edit.bytes);
+                format!(
+                    "{} `{old}` -> `{new}`",
+                    place(file, bytes, edit.span.start, edit.encoding)
+                )
             };
-            if overlap {
-                let describe = |edit: &Resolved| {
-                    let (old, _) = edit
-                        .encoding
-                        .decode_without_bom_handling(&bytes[edit.span.clone()]);
-                    let (new, _) = edit.encoding.decode_without_bom_handling(&edit.bytes);
-                    format!(
-                        "{} `{old}` -> `{new}`",
-                        place(file, bytes, edit.span.start, edit.encoding)
-                    )
-                };
-                return Err(EditError::Overlap {
-                    file: file.to_owned(),
-                    first: describe(a),
-                    second: describe(b),
-                });
-            }
+            return Err(EditError::Overlap {
+                file: file.to_owned(),
+                first: describe(a),
+                second: describe(b),
+            });
         }
     }
     Ok(())
@@ -586,7 +624,41 @@ mod tests {
         assert!(check_overlaps("f", bytes, &[edit(8, 8, "x"), edit(8, 8, "y")]).is_err());
     }
 
+    /// The rule V-10, pair by pair: the reference of the one-pass check.
+    fn overlap_pairwise(edits: &[Resolved]) -> bool {
+        edits.iter().enumerate().any(|(index, a)| {
+            edits[index + 1..]
+                .iter()
+                .any(|b| match (a.span.is_empty(), b.span.is_empty()) {
+                    (false, false) => b.span.start < a.span.end,
+                    (false, true) => a.span.start < b.span.start && b.span.start < a.span.end,
+                    (true, false) => false,
+                    (true, true) => a.span.start == b.span.start,
+                })
+        })
+    }
+
     proptest! {
+        /// The one-pass check refuses exactly the batches that overlap pair by pair.
+        #[test]
+        fn finds_every_overlap(
+            spans in proptest::collection::vec((0usize..40, 0usize..6, 0u8..3), 0..10),
+        ) {
+            let bytes = [b'x'; 60];
+            let mut edits: Vec<Resolved> = spans
+                .iter()
+                .map(|&(start, length, text)| edit(start, start + length, &text.to_string()))
+                .collect();
+            edits.sort_by(|a, b| {
+                (a.span.start, a.span.end, &a.bytes).cmp(&(b.span.start, b.span.end, &b.bytes))
+            });
+            edits.dedup_by(|a, b| a.span == b.span && a.bytes == b.bytes);
+            prop_assert_eq!(
+                check_overlaps("f", &bytes, &edits).is_err(),
+                overlap_pairwise(&edits)
+            );
+        }
+
         /// Edits that write back the bytes they replace leave the file unchanged; other edits
         /// change exactly their ranges.
         #[test]
