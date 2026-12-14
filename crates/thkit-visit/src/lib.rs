@@ -6,7 +6,9 @@
 //! - [`edit`]: edits and moves, applied together, with a dry run.
 //! - [`relocate`]: move or rename a file, with the paths that name it.
 //! - [`rename`]: rename a survey, with the references that go through it.
+//! - [`comparator`]: compile a project with Therion before and after a batch, and compare.
 
+pub mod comparator;
 pub mod corpus;
 pub mod edit;
 pub mod inventory;
@@ -14,6 +16,7 @@ pub mod relocate;
 pub mod rename;
 pub mod visit;
 
+pub use comparator::{CompareError, Comparison, SurveyRename, Therion, Verdict, compare};
 pub use corpus::{Corpus, CorpusError};
 pub use edit::{Batch, ChangedLine, Edit, EditError, Move, Plan, PlannedFile, quote};
 pub use inventory::{Inventory, Object, ObjectKind};
