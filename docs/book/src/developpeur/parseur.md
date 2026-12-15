@@ -10,15 +10,25 @@ Le crate `thkit-parser` lit un projet Therion sans perte. La spécification est
 |---|---|---|
 | `lex` | jetons d'un fichier, qui le rendent à l'octet près | P-01, P-02 |
 | `lines` | lignes physiques et logiques, avec leurs octets | S-01, S-02, P-06 |
-| `text` | décodage, commande et arguments d'une ligne, comme Therion | S-03 à S-05 |
-| `tree` | arbre d'un fichier : lignes, commandes, blocs, positions, diagnostics | P-05 à P-19 |
+| `text` | décodage, commande et arguments d'une ligne, classes et plages des jetons, comme Therion | S-03 à S-05 |
+| `tree` | arbre d'un fichier : lignes, commandes, blocs, positions, octets, encodages, diagnostics | P-05 à P-19 |
 | `typed` | rôle des arguments d'une commande typée et des options typées | P-12 à P-15 |
 | `occurrences` | occurrences des noms et des chemins d'un fichier | P-21 |
-| `project` | chargement d'un projet : fichiers, inclusions, exports, `survey`, occurrences | S-06 à S-18, P-20 à P-24 |
+| `project` | chargement d'un projet : fichiers, inclusions résolues, contextes, exports, `survey`, occurrences | S-06 à S-18, P-20 à P-25 |
 | `repository` | projets d'un dépôt et graphe inverse des fichiers vers les projets | S-16 à S-18 |
 
 L'arbre garde les octets de chaque ligne : `SourceFile::write` rend le fichier inchangé. Le texte
 d'une ligne, ses arguments et ses positions suivent la lecture de Therion.
+
+Les visiteurs (`thkit-visit`) réécrivent un fichier à l'octet près. Pour cela, l'arbre donne aussi
+ces informations (P-17) :
+
+- `Arg::span` et `Command::name_span` : les octets d'un argument ou d'un nom de commande dans le
+  fichier, sauf quand une jonction de lignes les coupe ;
+- `Line::encoding` et `Line::encoding_name` : l'encodage de la ligne et son nom Therion.
+
+`load_project_cached` rend les inclusions résolues (`Link`) et le contexte de chaque fichier de
+données (`FileContext`), avec ou sans les arbres (P-25).
 
 ## Ajouter une commande typée
 
@@ -43,7 +53,9 @@ Une option typée (`-sketch`, `-entrance`, `-survey`) suit le même chemin avec 
 
 `cargo xtask parse-check <dépôt>` lit chaque fichier des projets du dépôt, avec le genre que lui
 donne son rôle (configuration ou données). La tâche réécrit chaque arbre et compare les octets.
-Elle liste chaque diagnostic ; avec `--strict`, un diagnostic d'erreur la fait échouer.
+Elle vérifie aussi que les octets de chaque argument redonnent son texte
+(`SourceFile::span_mismatches`). Elle liste chaque diagnostic ; avec `--strict`, un diagnostic
+d'erreur la fait échouer.
 
 ```sh
 just samples                                                   # exemples de Therion, comme la CI

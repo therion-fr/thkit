@@ -69,6 +69,39 @@ pub struct Diagnostic {
     pub message: String,
 }
 
+/// An inclusion that the parser has resolved: `input`, `source` or `import` (rules S-07 to S-10).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Link {
+    /// File that holds the command.
+    pub file: PathBuf,
+    /// The command: `input`, `source` or `import`.
+    pub command: &'static str,
+    /// Where the name stands; `None` for an `input` on a line of layout code.
+    pub position: Option<Position>,
+    /// The name given to the command.
+    pub name: String,
+    /// The file found.
+    pub target: PathBuf,
+    /// The folder in which it was found.
+    pub folder: PathBuf,
+    /// The suffix that Therion added to the name: empty, `.th` or `.th2`.
+    pub suffix: &'static str,
+    /// The folders that Therion searches, in order.
+    pub folders: Vec<PathBuf>,
+    /// The suffixes that Therion tries in each folder, in order.
+    pub suffixes: Vec<&'static str>,
+}
+
+/// The `survey` that holds the first inclusion of a data file (rule V-02 of
+/// `docs/specs/spec-visiteurs.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileContext {
+    /// The data file.
+    pub file: PathBuf,
+    /// The names of the surveys that hold its inclusion, outermost first.
+    pub surveys: Vec<String>,
+}
+
 /// A `survey` of the project, with the surveys that it holds (rule P-22).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SurveyNode {
@@ -126,6 +159,10 @@ pub struct LoadedProject {
     pub project: Project,
     /// The tree of each configuration and data file, in the order of reading.
     pub trees: Vec<SourceFile>,
+    /// The inclusions resolved, in the order of reading.
+    pub links: Vec<Link>,
+    /// The survey context of each data file, in the order of first reading.
+    pub contexts: Vec<FileContext>,
 }
 
 /// Error of [`read_project`].
@@ -162,7 +199,7 @@ pub fn read_project_cached(
     thconfig: &Path,
     cache: &mut ProjectCache,
 ) -> Result<Project, ReadError> {
-    load(thconfig, cache, false).map(|loaded| loaded.project)
+    load(thconfig, cache, Keep::Project).map(|loaded| loaded.project)
 }
 
 /// Loads the project of a `thconfig`, with the tree of each configuration and data file that it
@@ -172,7 +209,24 @@ pub fn read_project_cached(
 ///
 /// See [`read_project`].
 pub fn load_project(thconfig: &Path) -> Result<LoadedProject, ReadError> {
-    load(thconfig, &mut ProjectCache::default(), true)
+    load(thconfig, &mut ProjectCache::default(), Keep::Trees)
+}
+
+/// [`load_project`], with a cache shared by several projects. With `trees`, the trees hold only
+/// the data files that the cache did not know yet, so a set of projects gives each data file
+/// once; the configuration files are always given. Without `trees`, the trees stay empty: the
+/// links and the contexts are given, without the memory of the trees.
+///
+/// # Errors
+///
+/// See [`read_project`].
+pub fn load_project_cached(
+    thconfig: &Path,
+    cache: &mut ProjectCache,
+    trees: bool,
+) -> Result<LoadedProject, ReadError> {
+    let keep = if trees { Keep::Trees } else { Keep::Links };
+    load(thconfig, cache, keep)
 }
 
 /// What the loading of a project keeps of each data file, for the next projects that read it.
@@ -196,6 +250,7 @@ enum Event {
         name: String,
         args: Vec<String>,
         line: usize,
+        at: Option<Position>,
     },
     /// The start of a `survey` block.
     SurveyStart { id: String, position: Position },
@@ -213,7 +268,7 @@ fn summarize(nodes: &[Node], events: &mut Vec<Event>) {
                     && let Some(CommandParts { name, args }) = command_parts(&line.line.text)
                 {
                     let args = args.into_iter().map(|(arg, _)| arg).collect();
-                    push_read(events, &name.0, args, line.line.last);
+                    push_read(events, &name.0, args, line.line.last, None);
                 }
             }
             Node::Command(command) => push_command(events, command),
@@ -241,25 +296,40 @@ fn summarize(nodes: &[Node], events: &mut Vec<Event>) {
 fn push_command(events: &mut Vec<Event>, command: &Command) {
     if matches!(command.name.as_str(), "input" | "import" | "encoding") {
         let args = command.args.iter().map(|arg| arg.text.clone()).collect();
-        push_read(events, &command.name, args, command.line.last);
+        let at = command.args.first().map(|arg| arg.position);
+        push_read(events, &command.name, args, command.line.last, at);
     }
 }
 
-fn push_read(events: &mut Vec<Event>, name: &str, args: Vec<String>, line: usize) {
+fn push_read(
+    events: &mut Vec<Event>,
+    name: &str,
+    args: Vec<String>,
+    line: usize,
+    at: Option<Position>,
+) {
     if matches!(name, "input" | "import" | "encoding") {
         events.push(Event::Read {
             name: name.to_owned(),
             args,
             line,
+            at,
         });
     }
 }
 
-fn load(
-    thconfig: &Path,
-    cache: &mut ProjectCache,
-    keep_trees: bool,
-) -> Result<LoadedProject, ReadError> {
+/// What the loading keeps besides the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// The project only.
+    Project,
+    /// The links and the contexts too.
+    Links,
+    /// The links, the contexts and the trees too.
+    Trees,
+}
+
+fn load(thconfig: &Path, cache: &mut ProjectCache, keep: Keep) -> Result<LoadedProject, ReadError> {
     let thconfig = normalize(thconfig);
     let bytes = std::fs::read(&thconfig).map_err(|source| ReadError::Io {
         path: thconfig.clone(),
@@ -270,7 +340,8 @@ fn load(
         .map_or_else(PathBuf::new, Path::to_path_buf);
     let mut loader = Loader {
         cache,
-        keep_trees,
+        keep_trees: keep == Keep::Trees,
+        keep_links: keep != Keep::Project,
         base,
         project: Project {
             thconfig: thconfig.clone(),
@@ -288,6 +359,8 @@ fn load(
         search_path: Vec::new(),
         surveys: Vec::new(),
         trees: Vec::new(),
+        links: Vec::new(),
+        contexts: Vec::new(),
     };
     let init = loader.base.join("therion.ini");
     if init.is_file() {
@@ -300,6 +373,8 @@ fn load(
     Ok(LoadedProject {
         project: loader.project,
         trees: loader.trees,
+        links: loader.links,
+        contexts: loader.contexts,
     })
 }
 
@@ -310,6 +385,7 @@ enum Source {
         name: String,
         file: PathBuf,
         line: usize,
+        at: Option<Position>,
     },
     /// A `source` … `endsource` block of a configuration file: data lines.
     Block { file: PathBuf, events: Vec<Event> },
@@ -343,6 +419,15 @@ struct Read<'a> {
     name: &'a str,
     args: Vec<&'a str>,
     line: usize,
+    /// Where the first argument stands.
+    at: Option<Position>,
+}
+
+/// The command that leads to a file, for its [`Link`].
+#[derive(Clone, Copy)]
+struct Origin {
+    command: &'static str,
+    at: Option<Position>,
 }
 
 /// `Yes` when the diagnostics of the nodes are already noted: a `source` block of a
@@ -356,6 +441,7 @@ enum Quiet {
 struct Loader<'c> {
     cache: &'c mut ProjectCache,
     keep_trees: bool,
+    keep_links: bool,
     base: PathBuf,
     project: Project,
     seen: HashSet<(PathBuf, FileRole)>,
@@ -363,6 +449,10 @@ struct Loader<'c> {
     search_path: Vec<PathBuf>,
     surveys: Vec<FlatSurvey>,
     trees: Vec<SourceFile>,
+    /// The inclusions resolved; kept with the links only.
+    links: Vec<Link>,
+    /// The survey context of each data file; kept with the links only.
+    contexts: Vec<FileContext>,
 }
 
 impl Loader<'_> {
@@ -400,6 +490,7 @@ impl Loader<'_> {
                         name: &command.name,
                         args: command.args.iter().map(|arg| arg.text.as_str()).collect(),
                         line: command.line.last,
+                        at: command.args.first().map(|arg| arg.position),
                     };
                     self.config_command(path, &folder, &read, stack);
                 }
@@ -423,7 +514,11 @@ impl Loader<'_> {
             "encoding" => self.encoding(path, read),
             "input" => {
                 if let Some(name) = self.one_name(path, read) {
-                    self.config_input(path, read.line, folder, &name, stack);
+                    let origin = Origin {
+                        command: "input",
+                        at: read.at,
+                    };
+                    self.config_input(path, read.line, folder, &name, origin, stack);
                 }
             }
             "source" => {
@@ -433,6 +528,7 @@ impl Loader<'_> {
                         name,
                         file: path.to_path_buf(),
                         line: read.line,
+                        at: read.at,
                     });
                     if !self.search_path.iter().any(|known| known == folder) {
                         self.search_path.push(folder.to_path_buf());
@@ -492,6 +588,7 @@ impl Loader<'_> {
             name: &command.name,
             args: command.args.iter().map(|arg| arg.text.as_str()).collect(),
             line: command.line.last,
+            at: command.args.first().map(|arg| arg.position),
         };
         match read.name {
             "encoding" => self.encoding(path, &read),
@@ -527,9 +624,11 @@ impl Loader<'_> {
         line: usize,
         folder: &Path,
         name: &str,
+        origin: Origin,
         stack: &mut Vec<PathBuf>,
     ) {
-        let Some(found) = self.resolve(path, line, name, &[folder.to_path_buf()], &[""]) else {
+        let folders = [folder.to_path_buf()];
+        let Some(found) = self.resolve(path, line, name, &folders, &[""], origin) else {
             return;
         };
         if stack.contains(&found) {
@@ -554,8 +653,13 @@ impl Loader<'_> {
     fn data_sources(&mut self) {
         let sources = std::mem::take(&mut self.sources);
         for source in sources {
-            let (name, file, line) = match source {
-                Source::File { name, file, line } => (name, file, line),
+            let (name, file, line, at) = match source {
+                Source::File {
+                    name,
+                    file,
+                    line,
+                    at,
+                } => (name, file, line, at),
                 Source::Block { file, events } => {
                     let mut stack = Vec::new();
                     self.data_events(&file, &events, &mut stack, None, Quiet::Yes);
@@ -564,7 +668,12 @@ impl Loader<'_> {
             };
             let mut folders = vec![self.base.clone()];
             folders.extend(self.search_path.iter().cloned());
-            if let Some(found) = self.resolve(&file, line, &name, &folders, &DATA_SUFFIXES) {
+            let origin = Origin {
+                command: "source",
+                at,
+            };
+            if let Some(found) = self.resolve(&file, line, &name, &folders, &DATA_SUFFIXES, origin)
+            {
                 let mut stack = Vec::new();
                 self.data_file(&found, &mut stack, &file, line, None);
             }
@@ -613,6 +722,13 @@ impl Loader<'_> {
             summary
         };
         self.add_file(path, FileRole::Data);
+        if self.keep_links {
+            let surveys = self.survey_path(parent);
+            self.contexts.push(FileContext {
+                file: path.to_path_buf(),
+                surveys,
+            });
+        }
         // The occurrences of the file come before those of the files it loads.
         self.project
             .occurrences
@@ -620,6 +736,20 @@ impl Loader<'_> {
         stack.push(path.to_path_buf());
         self.data_events(path, &summary.events, stack, parent, Quiet::No);
         stack.pop();
+    }
+
+    /// The names of the survey at `index` and of the surveys that hold it, outermost first.
+    fn survey_path(&self, mut index: Option<usize>) -> Vec<String> {
+        let mut names = Vec::new();
+        while let Some(at) = index {
+            let Some(survey) = self.surveys.get(at) else {
+                break;
+            };
+            names.push(survey.id.clone());
+            index = survey.parent;
+        }
+        names.reverse();
+        names
     }
 
     fn data_events(
@@ -634,11 +764,17 @@ impl Loader<'_> {
         for event in events {
             let current = parents.last().copied().flatten();
             match event {
-                Event::Read { name, args, line } => {
+                Event::Read {
+                    name,
+                    args,
+                    line,
+                    at,
+                } => {
                     let read = Read {
                         name,
                         args: args.iter().map(String::as_str).collect(),
                         line: *line,
+                        at: *at,
                     };
                     self.data_command(path, &read, stack, current, quiet);
                 }
@@ -670,7 +806,7 @@ impl Loader<'_> {
             "encoding" if quiet == Quiet::No => self.encoding(path, read),
             "import" => {
                 if let Some(name) = read.args.first() {
-                    self.import(path, read.line, name);
+                    self.import(path, read.line, name, read.at);
                 }
             }
             "input" => {
@@ -685,7 +821,12 @@ impl Loader<'_> {
                 let folder = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
                 let mut folders = vec![folder];
                 folders.extend(self.search_path.iter().cloned());
-                let Some(found) = self.resolve(path, read.line, &name, &folders, &DATA_SUFFIXES)
+                let origin = Origin {
+                    command: "input",
+                    at: read.at,
+                };
+                let Some(found) =
+                    self.resolve(path, read.line, &name, &folders, &DATA_SUFFIXES, origin)
                 else {
                     return;
                 };
@@ -701,22 +842,27 @@ impl Loader<'_> {
 
     /// `import <name>`: a file relative to the folder of the file that holds the command
     /// (`thimport::set_file_name`), without suffix nor search path.
-    fn import(&mut self, file: &Path, line: usize, name: &str) {
+    fn import(&mut self, file: &Path, line: usize, name: &str, at: Option<Position>) {
         let folder = file.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-        if let Some(found) = self.resolve(file, line, name, &[folder], &[""]) {
+        let origin = Origin {
+            command: "import",
+            at,
+        };
+        if let Some(found) = self.resolve(file, line, name, &[folder], &[""], origin) {
             self.add_file(&found, FileRole::Import);
         }
     }
 
-    /// Finds `name` in `folders`, with each suffix in turn; notes a missing inclusion if no
-    /// candidate is a file.
+    /// Finds `name` in `folders`, with each suffix in turn, and notes the link; notes a missing
+    /// inclusion if no candidate is a file.
     fn resolve(
         &mut self,
         file: &Path,
         line: usize,
         name: &str,
         folders: &[PathBuf],
-        suffixes: &[&str],
+        suffixes: &[&'static str],
+        origin: Origin,
     ) -> Option<PathBuf> {
         let mut tried = Vec::new();
         for folder in folders {
@@ -727,6 +873,19 @@ impl Loader<'_> {
                         if !self.project.shadowing.contains(&path) {
                             self.project.shadowing.push(path);
                         }
+                    }
+                    if self.keep_links {
+                        self.links.push(Link {
+                            file: file.to_path_buf(),
+                            command: origin.command,
+                            position: origin.at,
+                            name: name.to_owned(),
+                            target: candidate.clone(),
+                            folder: folder.clone(),
+                            suffix,
+                            folders: folders.to_vec(),
+                            suffixes: suffixes.to_vec(),
+                        });
                     }
                     return Some(candidate);
                 }
@@ -1081,13 +1240,51 @@ endsurvey
                 ),
             ],
         );
-        let project = read_project(&tree.path("thconfig")).unwrap();
+        let loaded = load_project(&tree.path("thconfig")).unwrap();
+        let project = &loaded.project;
         let mut names = Vec::new();
         survey_names(&project.surveys, 0, &mut names);
         assert_eq!(names, ["main", "  a", "  b", "inline", "  part", "other"]);
         let b = &project.surveys[0].children[1];
         assert_eq!(tree.relative([b.file.clone()]), ["sub/b.th"]);
         assert_eq!((b.position.line, b.position.column), (1, 8));
+        let contexts: Vec<(Vec<String>, Vec<String>)> = loaded
+            .contexts
+            .iter()
+            .map(|context| {
+                (
+                    tree.relative([context.file.clone()]),
+                    context.surveys.clone(),
+                )
+            })
+            .collect();
+        assert!(read_project(&tree.path("thconfig")).is_ok());
+        assert_eq!(
+            contexts,
+            [
+                (vec!["main.th".to_owned()], vec![]),
+                (vec!["sub/b.th".to_owned()], vec!["main".to_owned()]),
+                (vec!["part.th".to_owned()], vec!["inline".to_owned()]),
+                (vec!["other.th".to_owned()], vec![]),
+            ]
+        );
+        let links: Vec<String> = loaded
+            .links
+            .iter()
+            .map(|link| {
+                let at = link.position.map(|at| (at.line, at.column));
+                format!("{} {}{} {at:?}", link.command, link.name, link.suffix)
+            })
+            .collect();
+        assert_eq!(
+            links,
+            [
+                "source main.th Some((1, 8))",
+                "input sub/b.th Some((4, 9))",
+                "input part.th Some((4, 11))",
+                "source other.th Some((7, 8))",
+            ]
+        );
     }
 
     #[test]

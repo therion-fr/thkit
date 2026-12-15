@@ -1,7 +1,10 @@
 //! Test support of thkit, not published: paths of the repository, a local HTTP server for the
-//! clients, and later the Therion projects of the tests.
+//! clients, and temporary trees of Therion files.
 
 pub mod http;
+pub mod tree;
+
+pub use tree::TempTree;
 
 use std::path::{Path, PathBuf};
 

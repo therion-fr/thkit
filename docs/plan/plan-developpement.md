@@ -13,7 +13,7 @@ CDS74/ngkarst.
 | B3 | #3 | `link-init` et `link-update` : lier chaque `thconfig` à une cavité de ngkarst | #2, ngkarst#727, ngkarst#728 | à faire |
 | B4 | #4 | `therion-update` et `check-pr` : publier les sorties Therion, contrôler une PR | #3 | à faire |
 | C1 | #5 | Parseur Therion structurel, sans perte | #2 | fait |
-| C2 | #6 | Visiteurs de l'arbre Therion | #5 | à faire |
+| C2 | #6 | Visiteurs de l'arbre Therion | #5 | fait |
 
 ## Ordre
 

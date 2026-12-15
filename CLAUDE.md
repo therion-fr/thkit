@@ -22,7 +22,8 @@ guide développeur, les tickets et les descriptions de PR.
 
 | Crate | Rôle |
 |---|---|
-| `thkit-parser` | Parseur de projets Therion sans perte (`thconfig`, fichiers inclus), arbre syntaxique, visiteurs |
+| `thkit-parser` | Parseur de projets Therion sans perte (`thconfig`, fichiers inclus), arbre syntaxique |
+| `thkit-visit` | Visiteurs de l'arbre : parcours, modifications, déplacement de fichier, renommage de `survey`, comparateur Therion |
 | `thkit-ngkarst` | Client de l'API REST de ngkarst : cavités, entrées, erreurs typées, reprise bornée |
 | `thkit-forge` | Client de forge derrière un trait (implémentation Gitea), issue de suivi |
 | `thkit-cli` | Binaire `thkit` (clap) : compilation Therion, publication sur ngkarst, contrôle d'une PR |
@@ -68,6 +69,7 @@ just image        # construit l'image Docker et la contrôle (tools/image-check.
 | Toucher à l'architecture | `docs/adr/` |
 | CI, image Docker, runner | `docs/book/src/developpeur/ci.md` |
 | Changer le parseur | `docs/specs/spec-parseur.md`, `docs/book/src/developpeur/parseur.md` |
+| Écrire un visiteur, changer une transformation | `docs/specs/spec-visiteurs.md`, `docs/book/src/developpeur/visiteurs.md` |
 | Changer le lecteur ou l'issue de suivi | `docs/book/src/developpeur/integration.md` |
 | Utiliser l'image dans la CI d'un dépôt de topographies | `docs/book/src/user/ci.md` |
 
@@ -84,8 +86,8 @@ just image        # construit l'image Docker et la contrôle (tools/image-check.
 Ticket (#n) → branche `tristan/<type>/<nom>` (`feat` : fonction nouvelle ; `fix` : correction ;
 `enh` : tout le reste, documentation, tests, CI et outillage compris ; nom de seize caractères au
 plus) → PR `Closes #n`, **titre en Conventional Commits anglais** (`feat(parser): …`),
-description en français. Portées : `parser`, `ngkarst`, `forge`, `cli`, `testkit`, `xtask`, `ci`,
-`docker`, `docs`. `tea` est configuré.
+description en français. Portées : `parser`, `visit`, `ngkarst`, `forge`, `cli`, `testkit`,
+`xtask`, `ci`, `docker`, `docs`. `tea` est configuré.
 
 Ces règles priment sur les skills `forge` :
 

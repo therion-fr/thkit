@@ -4,7 +4,9 @@
 //! index into [`Command::args`](crate::tree::Command::args): the tree keeps the text and the
 //! position of each argument once.
 
-use crate::tree::{Arg, BlockKind, Command, FileKind, Position, Typed};
+use std::ops::Range;
+
+use crate::tree::{Arg, BlockKind, Command, FileKind, Typed};
 
 /// A typed option of a command (rule P-14), with the index of its value in the arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -72,7 +74,7 @@ pub fn type_command(command: &Command, file: FileKind, blocks: &[BlockKind]) -> 
                 .map(|index| index + 1)
                 .filter(|&index| index < command.args.len()),
         },
-        "select" if !in_data && has_first => Typed::Select { object: 0 },
+        "select" | "unselect" if !in_data && has_first => Typed::Select { object: 0 },
         "import" if in_data && has_first => Typed::Import { path: 0 },
         "survey" if in_data && has_first => Typed::Survey { id: 0 },
         "scrap" if in_data && has_first => Typed::Scrap { id: 0 },
@@ -96,105 +98,95 @@ pub fn type_command(command: &Command, file: FileKind, blocks: &[BlockKind]) -> 
 }
 
 /// The background image of a `##XTHERION## xth_me_image_insert {…} {…} <file> …` line: the third
-/// element of the Tcl list after the command (rule P-15). `place` gives the position of a
-/// character index of `text`.
-pub fn xtherion_image(text: &str, place: impl Fn(usize) -> Position) -> Option<Arg> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut elements = tcl_elements(&chars);
-    let (marker, _) = elements.next()?;
-    let (command, _) = elements.next()?;
-    if marker != "##XTHERION##" || command != "xth_me_image_insert" {
+/// element of the Tcl list after the command (rule P-15). The result is the range of the element
+/// in units of `classes` (see [`crate::text::ascii_class`]), braces or quotes included, and its text range
+/// without them.
+#[must_use]
+pub fn xtherion_image(classes: &[u8]) -> Option<(Range<usize>, Range<usize>)> {
+    let elements = tcl_elements(classes);
+    let [marker, command, _, _, image, ..] = elements.as_slice() else {
+        return None;
+    };
+    let is = |range: &Range<usize>, word: &str| classes[range.clone()] == *word.as_bytes();
+    if !is(&marker.0, "##XTHERION##") || !is(&command.0, "xth_me_image_insert") {
         return None;
     }
-    let (path, index) = elements.nth(2)?;
-    Some(Arg {
-        text: path,
-        position: place(index),
-    })
+    Some(image.clone())
 }
 
-/// The elements of a Tcl list, with the character index where each starts.
-fn tcl_elements(chars: &[char]) -> impl Iterator<Item = (String, usize)> + '_ {
+/// The elements of a Tcl list: for each, its range, and its range without braces or quotes.
+fn tcl_elements(classes: &[u8]) -> Vec<(Range<usize>, Range<usize>)> {
+    let space = |class: u8| class.is_ascii_whitespace();
+    let mut elements = Vec::new();
     let mut index = 0;
-    std::iter::from_fn(move || {
-        while index < chars.len() && chars[index].is_whitespace() {
+    loop {
+        while index < classes.len() && space(classes[index]) {
             index += 1;
         }
-        if index >= chars.len() {
-            return None;
+        if index >= classes.len() {
+            return elements;
         }
         let start = index;
-        let mut element = String::new();
-        match chars[index] {
-            '{' => {
+        let inner = match classes[index] {
+            b'{' => {
                 let mut depth = 0_usize;
-                while index < chars.len() {
-                    let character = chars[index];
+                let mut closed = false;
+                while index < classes.len() {
+                    let class = classes[index];
                     index += 1;
-                    match character {
-                        '{' => {
-                            depth += 1;
-                            if depth == 1 {
-                                continue;
-                            }
-                        }
-                        '}' => {
+                    match class {
+                        b'{' => depth += 1,
+                        b'}' => {
                             depth -= 1;
                             if depth == 0 {
+                                closed = true;
                                 break;
                             }
                         }
                         _ => {}
                     }
-                    element.push(character);
                 }
+                start + 1..if closed { index - 1 } else { index }
             }
-            '"' => {
+            b'"' => {
                 index += 1;
-                while index < chars.len() && chars[index] != '"' {
-                    element.push(chars[index]);
+                while index < classes.len() && classes[index] != b'"' {
                     index += 1;
                 }
-                index += 1;
+                let inner = start + 1..index;
+                index = (index + 1).min(classes.len());
+                inner
             }
             _ => {
-                while index < chars.len() && !chars[index].is_whitespace() {
-                    element.push(chars[index]);
+                while index < classes.len() && !space(classes[index]) {
                     index += 1;
                 }
+                start..index
             }
-        }
-        Some((element, start))
-    })
+        };
+        elements.push((start..index, inner));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::xtherion_image;
-    use crate::tree::Position;
+
+    fn image(text: &str) -> Option<(&str, &str)> {
+        let (range, inner) = xtherion_image(text.as_bytes())?;
+        Some((&text[range], &text[inner]))
+    }
 
     #[test]
     fn finds_the_image_of_xtherion() {
-        let place = |index| Position {
-            line: 1,
-            column: index + 1,
-        };
-        let image = xtherion_image(
-            "##XTHERION## xth_me_image_insert {838.825 1 1.0} {393.697 0} cave3.xvi 0 {}",
-            place,
+        assert_eq!(
+            image("##XTHERION## xth_me_image_insert {838.825 1 1.0} {393.697 0} cave3.xvi 0 {}"),
+            Some(("cave3.xvi", "cave3.xvi"))
         );
         assert_eq!(
-            image.map(|arg| (arg.text, arg.position.column)),
-            Some(("cave3.xvi".to_owned(), 62))
+            image("##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} {my scan.jpg} 0 {}"),
+            Some(("{my scan.jpg}", "my scan.jpg"))
         );
-        let braced = xtherion_image(
-            "##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} {my scan.jpg} 0 {}",
-            place,
-        );
-        assert_eq!(braced.map(|arg| arg.text), Some("my scan.jpg".to_owned()));
-        assert_eq!(
-            xtherion_image("##XTHERION## xth_me_area_adjust 0 0 1 1", place),
-            None
-        );
+        assert_eq!(image("##XTHERION## xth_me_area_adjust 0 0 1 1"), None);
     }
 }

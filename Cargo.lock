@@ -916,6 +916,7 @@ dependencies = [
  "thkit-forge",
  "thkit-parser",
  "thkit-testkit",
+ "thkit-visit",
  "toml",
 ]
 
@@ -953,6 +954,17 @@ dependencies = [
 [[package]]
 name = "thkit-testkit"
 version = "0.1.0"
+
+[[package]]
+name = "thkit-visit"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "proptest",
+ "thiserror",
+ "thkit-parser",
+ "thkit-testkit",
+]
 
 [[package]]
 name = "time"

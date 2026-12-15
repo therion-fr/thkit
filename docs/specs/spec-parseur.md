@@ -108,7 +108,7 @@ Vocabulaire :
   | `join <objets>` | références d'objets, jusqu'à la première option | 2, `join` |
   | `fix <station>` | référence de station | 2, `centreline` |
   | `cs <système>` | système de coordonnées | 2 et 3, `cs` |
-  | `select <objet>` | référence d'objet | 3, `select` |
+  | `select <objet>`, `unselect <objet>` | référence d'objet | 3, `select` |
   | `bitmap <fichier>` | chemin, dans un bloc `surface` | 2, `surface` |
   | `map-image <x> <y> <ancrage> <fichier>` | chemin, dans un `layout` | 3, `layout` |
 
@@ -124,6 +124,11 @@ Vocabulaire :
 - **P-17** Chaque nœud connaît son fichier, sa ligne physique et sa colonne. Chaque argument connaît
   sa ligne physique et sa colonne. La ligne compte à partir de 1. La colonne compte les caractères
   décodés de la ligne physique, à partir de 1.
+  Chaque commande et chaque argument connaissent aussi leurs octets dans le fichier, guillemets
+  ou crochets compris, sauf quand une jonction de lignes les coupe. Ces octets, décodés avec
+  l'encodage de leur ligne, redonnent l'argument. Chaque ligne connaît son encodage et le nom
+  Therion de cet encodage : `ascii` et `iso8859-1` se décodent comme windows-1252, mais ne
+  contiennent pas tous ses caractères.
 - **P-18** Un diagnostic porte un niveau (erreur ou avertissement), un fichier, une ligne, une
   colonne et un message en anglais. Une erreur signale une structure que Therion refuse (bloc non
   fermé, fermeture sans ouverture). Un avertissement signale une valeur douteuse (encodage
@@ -159,3 +164,7 @@ Vocabulaire :
 - **P-24** Le parseur donne un projet sous deux formes. `load_project` rend le projet et l'arbre
   de chaque fichier lu. `read_project` rend le projet seul ; le balayage d'un dépôt garde, d'un
   projet à l'autre, le résumé de chaque fichier de données et ne lit ce fichier qu'une fois.
+- **P-25** `load_project` rend aussi chaque inclusion résolue (`input`, `source`, `import`) :
+  fichier et place du nom, nom écrit, fichier trouvé, dossier de recherche et suffixe ajouté. Il
+  rend le contexte de chaque fichier de données : les `survey` qui contiennent sa première
+  inclusion. `load_project_cached` rend les inclusions et les contextes avec ou sans les arbres.

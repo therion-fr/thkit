@@ -3,6 +3,8 @@
 //! References: `thinput::read_line` (`thinput.cxx`), `thsplit_word` and `thsplit_args`
 //! (`thparse.cxx`).
 
+use std::ops::Range;
+
 use encoding_rs::Encoding;
 
 use crate::lines::{RawLine, logical_lines};
@@ -98,6 +100,26 @@ const THERION_ENCODINGS: [(&str, &Encoding); 10] = [
     ("utf-8", encoding_rs::UTF_8),
 ];
 
+/// The Therion name of an encoding, as Therion lists it (`iso8859-1`), in any case.
+#[must_use]
+pub fn therion_encoding_name(name: &str) -> Option<&'static str> {
+    THERION_ENCODINGS
+        .iter()
+        .find(|(therion, _)| therion.eq_ignore_ascii_case(name))
+        .map(|&(therion, _)| therion)
+}
+
+/// `true` if Therion writes `text` in the encoding of this Therion name. `ascii` and `iso8859-1`
+/// decode as windows-1252, a superset: they hold fewer characters than it.
+#[must_use]
+pub fn therion_writes(name: &str, text: &str) -> bool {
+    match name {
+        "ascii" => text.is_ascii(),
+        "iso8859-1" => text.chars().all(|character| u32::from(character) <= 0xFF),
+        _ => true,
+    }
+}
+
 /// The encoding that a Therion encoding name designates, in any case (`UTF-8`, `iso8859-2`…).
 #[must_use]
 pub fn encoding_from_therion_name(name: &str) -> Option<&'static Encoding> {
@@ -162,6 +184,78 @@ pub fn command_parts(line: &str) -> Option<CommandParts> {
         name: (name, start),
         args,
     })
+}
+
+/// The class of a unit of text for [`token_ranges`]: the ASCII byte, or `0xff` for any other
+/// unit. Every delimiter of Therion is ASCII, so bytes in any Therion encoding and the characters
+/// that they decode to give the same classes at the same places of the tokens.
+#[must_use]
+pub fn ascii_class(unit: u32) -> u8 {
+    u8::try_from(unit).ok().filter(u8::is_ascii).unwrap_or(0xff)
+}
+
+/// The ranges of the command and of each argument of a line, in units of `classes` (see
+/// [`ascii_class`]): the same cut as [`command_parts`], quotes and brackets included in the range
+/// of an argument. `None` if the line holds only blanks.
+#[must_use]
+pub fn token_ranges(classes: &[u8]) -> Option<(Range<usize>, Vec<Range<usize>>)> {
+    let blank = |class: u8| class < 33;
+    let start = classes.iter().position(|&class| !blank(class))?;
+    let end = classes[start..]
+        .iter()
+        .position(|&class| blank(class))
+        .map_or(classes.len(), |offset| start + offset);
+    let mut args = Vec::new();
+    let mut index = end;
+    while index < classes.len() {
+        let first = classes[index];
+        if blank(first) {
+            index += 1;
+            continue;
+        }
+        let begin = index;
+        match first {
+            b'#' => break,
+            b'"' => {
+                index += 1;
+                while index < classes.len() {
+                    if classes[index] == b'"' {
+                        if classes.get(index + 1) == Some(&b'"') {
+                            index += 2;
+                            continue;
+                        }
+                        index += 1;
+                        break;
+                    }
+                    index += 1;
+                }
+            }
+            b'[' => {
+                let mut depth = 0_usize;
+                while index < classes.len() {
+                    let class = classes[index];
+                    index += 1;
+                    match class {
+                        b'[' => depth += 1,
+                        b']' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {
+                while index < classes.len() && !blank(classes[index]) {
+                    index += 1;
+                }
+            }
+        }
+        args.push(begin..index);
+    }
+    Some((start..end, args))
 }
 
 /// [`split_args`], with the character index in `rest` where each argument starts.

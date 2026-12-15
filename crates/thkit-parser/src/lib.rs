@@ -21,8 +21,9 @@ pub mod typed;
 pub use export::{Export, ExportKind};
 pub use occurrences::{Occurrence, OccurrenceKind};
 pub use project::{
-    Diagnostic, FileRole, LoadedProject, MissingInclude, Project, ProjectCache, ProjectFile,
-    ReadError, SurveyNode, load_project, read_project, read_project_cached,
+    Diagnostic, FileContext, FileRole, Link, LoadedProject, MissingInclude, Project, ProjectCache,
+    ProjectFile, ReadError, SurveyNode, load_project, load_project_cached, read_project,
+    read_project_cached,
 };
 pub use repository::{
     Repository, ReverseGraph, ScanError, declares_a_source, is_backup_name, is_thconfig_name,

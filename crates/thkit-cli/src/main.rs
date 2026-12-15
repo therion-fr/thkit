@@ -1,11 +1,14 @@
 //! `thkit` command-line tool.
 //!
-//! It compiles the Therion outputs of a survey repository and publishes them on ngkarst. For now
-//! it has one command, `status`, which changes nothing; the commands that write land with issues
-//! #3 and #4. Exit codes (rule S-36): 0 on success, 1 on error, 2 on a usage error.
+//! It compiles the Therion outputs of a survey repository and publishes them on ngkarst. `status`
+//! and `inspect` change nothing; `move` and `rename-survey` rewrite the repository, with a dry run
+//! and a comparison by Therion; the commands that publish land with issues #3 and #4. Exit codes
+//! (rule S-36): 0 on success, 1 on error, 2 on a usage error.
 
 mod config;
+mod inspect;
 mod status;
+mod transform;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -36,6 +39,31 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// List the surveys, scraps and maps, the inclusions not found and the orphan files; change
+    /// nothing. Fails if a project misses an inclusion.
+    Inspect {
+        /// Root of the survey repository.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Move or rename a data file, and fix every path that names it.
+    Move {
+        /// The file.
+        from: PathBuf,
+        /// Its new path.
+        to: PathBuf,
+        #[command(flatten)]
+        options: transform::Options,
+    },
+    /// Rename a survey, and fix every reference that goes through it.
+    RenameSurvey {
+        /// The full name of the survey, innermost first: `b.part.cave`.
+        survey: String,
+        /// The new name.
+        name: String,
+        #[command(flatten)]
+        options: transform::Options,
+    },
 }
 
 /// Error of a command: exit code 1.
@@ -47,6 +75,18 @@ pub(crate) enum Error {
     Scan(#[from] thkit_parser::ScanError),
     #[error(transparent)]
     Tracking(#[from] thkit_forge::tracking::SyncError),
+    #[error(transparent)]
+    Corpus(#[from] thkit_visit::CorpusError),
+    #[error(transparent)]
+    Transform(#[from] thkit_visit::TransformError),
+    #[error(transparent)]
+    Edit(#[from] thkit_visit::EditError),
+    #[error(transparent)]
+    Compare(#[from] thkit_visit::CompareError),
+    #[error("the centreline changes: nothing written")]
+    Different,
+    #[error("{0} inclusions not found")]
+    Missing(usize),
     #[error("cannot write the output: {0}")]
     Output(#[from] std::io::Error),
 }
@@ -55,6 +95,27 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Status { repo } => status::run(&repo, &mut std::io::stdout().lock()),
+        Command::Inspect { repo } => inspect::run(&repo, &mut std::io::stdout().lock()),
+        Command::Move { from, to, options } => transform::run(
+            &transform::Transform::Move {
+                from: &from,
+                to: &to,
+            },
+            &options,
+            &mut std::io::stdout().lock(),
+        ),
+        Command::RenameSurvey {
+            survey,
+            name,
+            options,
+        } => transform::run(
+            &transform::Transform::RenameSurvey {
+                full: &survey,
+                new: &name,
+            },
+            &options,
+            &mut std::io::stdout().lock(),
+        ),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
