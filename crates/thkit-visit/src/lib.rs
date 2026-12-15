@@ -8,6 +8,7 @@
 //! - [`relocate`]: move or rename a file, with the paths that name it.
 //! - [`rename`]: rename a survey, with the references that go through it.
 //! - [`comparator`]: compile a project with Therion before and after a batch, and compare.
+//! - [`compile`]: compile a project for its publication, and list the files that Therion wrote.
 //!
 //! A visitor that counts the `equate` commands (the example of the developer guide,
 //! `docs/book/src/developpeur/visiteurs.md`):
@@ -37,6 +38,7 @@
 
 pub mod check;
 pub mod comparator;
+pub mod compile;
 pub mod corpus;
 pub mod edit;
 pub mod entrances;
@@ -47,6 +49,7 @@ pub mod visit;
 
 pub use check::Check;
 pub use comparator::{CompareError, Comparison, SurveyRename, Therion, Verdict, compare};
+pub use compile::{Compiled, Compiler, MODEL, Output};
 pub use corpus::{Corpus, CorpusError, CorpusFile};
 pub use edit::{Batch, ChangedLine, Edit, EditError, Move, Plan, PlannedFile, quote};
 pub use entrances::{Exporter, ProjectEntrance};

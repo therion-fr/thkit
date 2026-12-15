@@ -153,7 +153,7 @@ fn document_path(uuid: &str) -> String {
     format!("/api/v1/documents/{uuid}")
 }
 
-fn decode<T: serde::de::DeserializeOwned>(path: &str, body: &str) -> Result<T, Error> {
+pub(crate) fn decode<T: serde::de::DeserializeOwned>(path: &str, body: &str) -> Result<T, Error> {
     serde_json::from_str(body).map_err(|source| Error::Decode {
         path: path.to_owned(),
         source,

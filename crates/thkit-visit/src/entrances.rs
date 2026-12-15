@@ -112,39 +112,47 @@ impl<'a> Exporter<'a> {
     /// Removes the `export` and `system` commands of a configuration file in the copy: Therion
     /// does not draw the maps of the project, and a project does not run a program.
     fn strip_exports(&self, file: &Path) -> Result<(), CompareError> {
-        let corpus = self.corpus;
-        // A file out of the repository (an `input` that leaves it) is never rewritten.
-        let relative = file
-            .strip_prefix(&corpus.root)
-            .map_err(|_| CompareError::Outside(file.display().to_string()))?
-            .to_path_buf();
-        let tree = corpus.tree(file).map_err(|error| CompareError::Io {
-            action: format!("read {}", corpus.shown(file)),
-            source: std::io::Error::other(error.to_string()),
-        })?;
-        let mut spans: Vec<_> = tree
-            .commands()
-            .into_iter()
-            // Commands are matched without regard to case: stripping too much costs nothing.
-            .filter(|(_, command)| {
-                matches!(
-                    command.name.to_ascii_lowercase().as_str(),
-                    "export" | "system"
-                )
-            })
-            .map(|(_, command)| command.line.span.clone())
-            .collect();
-        if spans.is_empty() {
-            return Ok(());
-        }
-        spans.sort_by_key(|span| std::cmp::Reverse(span.start));
-        let mut bytes = std::fs::read(file).map_err(io(format!("read {}", corpus.shown(file))))?;
-        for span in spans {
-            bytes.splice(span, b"\n".iter().copied());
-        }
-        let target = self.copy.join(&relative);
-        std::fs::write(&target, bytes).map_err(io(format!("write {}", target.display())))
+        strip_commands(self.corpus, &self.copy, file, &["export", "system"])
     }
+}
+
+/// Removes the commands `names` (without regard to case) of a configuration file in the copy
+/// `copy` of the repository of `corpus`. A file out of the repository is never rewritten.
+pub(crate) fn strip_commands(
+    corpus: &Corpus,
+    copy: &Path,
+    file: &Path,
+    names: &[&str],
+) -> Result<(), CompareError> {
+    let relative = file
+        .strip_prefix(&corpus.root)
+        .map_err(|_| CompareError::Outside(file.display().to_string()))?
+        .to_path_buf();
+    let tree = corpus.tree(file).map_err(|error| CompareError::Io {
+        action: format!("read {}", corpus.shown(file)),
+        source: std::io::Error::other(error.to_string()),
+    })?;
+    let mut spans: Vec<_> = tree
+        .commands()
+        .into_iter()
+        // Commands are matched without regard to case: stripping too much costs nothing.
+        .filter(|(_, command)| {
+            names
+                .iter()
+                .any(|name| command.name.eq_ignore_ascii_case(name))
+        })
+        .map(|(_, command)| command.line.span.clone())
+        .collect();
+    if spans.is_empty() {
+        return Ok(());
+    }
+    spans.sort_by_key(|span| std::cmp::Reverse(span.start));
+    let mut bytes = std::fs::read(file).map_err(io(format!("read {}", corpus.shown(file))))?;
+    for span in spans {
+        bytes.splice(span, b"\n".iter().copied());
+    }
+    let target = copy.join(&relative);
+    std::fs::write(&target, bytes).map_err(io(format!("write {}", target.display())))
 }
 
 /// The entrances of a KML model of Therion: the placemarks of style `ThEntranceIcon`.

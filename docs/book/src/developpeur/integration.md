@@ -1,6 +1,6 @@
 # Tests d'intégration locaux
 
-Trois tâches `cargo xtask` et une procédure à la main contrôlent thkit sur des dépôts de
+Quatre tâches `cargo xtask` et deux procédures à la main contrôlent thkit sur des dépôts de
 topographies, contre Therion, contre la forge et contre ngkarst. Elles ne tournent pas dans la CI :
 elles lisent des dépôts de topographies et écrivent sur la forge. Les lancer à la main avant de
 fusionner un changement du parseur, de l'issue de suivi ou des liens.
@@ -61,6 +61,24 @@ GITEA_TOKEN=<jeton> cargo xtask tracking-trial CDS74/thkit-essai
 Le jeton doit pouvoir écrire les issues du dépôt (portée `write:issue`). Si le dépôt a déjà une
 issue de suivi ouverte, la tâche s'arrête : la fermer d'abord.
 
+## Compilation contre Therion : `compile-check`
+
+La tâche compile chaque projet d'un dépôt comme le font `therion-update` et `check-pr` : dans une
+copie propre, avec l'export du modèle `.3d`. Elle liste les projets qui ne compilent pas, avec la
+première ligne d'erreur, et les sorties de plus de 20 Mo. Elle n'écrit ni sur la forge ni sur
+ngkarst. Elle a besoin de l'image locale `thkit:local`.
+
+```sh
+just image
+cargo xtask compile-check ~/src/archive.cds74.org/SCASSE/sous-dine
+cargo xtask compile-check <dépôt> --only zone-5 --exclude old
+```
+
+Sur `sous-dine`, 6 projets sur 25 ne compilent pas : fichier absent, réseau non connecté, image
+absente, erreur de pdfTeX ou de MetaPost. Trois d'entre eux, compilés à la main dans une copie
+simple du dépôt, échouent de la même façon : ces défauts sont ceux des projets, pas de l'outil.
+Relire la liste avec le développeur.
+
 ## Liens contre ngkarst : `link-init --dry-run`
 
 Cette procédure vérifie les liens sur les dépôts du SCASSE, contre une instance de test de ngkarst.
@@ -85,3 +103,28 @@ contrôle complet, sur un dépôt d'essai et une preview de ngkarst :
 4. Renommer un `thconfig` avec `git mv`, commiter, lancer `link-update` : le dossier garde son
    contenu et la ligne garde son lien.
 5. Relancer `link-update` : aucune écriture.
+
+## Publication contre ngkarst : `therion-update --dry-run`
+
+Cette procédure vérifie la publication sur un dépôt d'essai et une preview de ngkarst. Elle écrit
+sur la forge et sur ngkarst sauf avec `--dry-run`. Faire d'abord `link-init` et `link-update` sur
+le dépôt d'essai : un projet se publie seulement s'il a un lien.
+
+```sh
+cargo run -p thkit-cli -- therion-update --repo <dépôt d'essai> --docker-image thkit:local \
+  --all --dry-run
+```
+
+Le rapport liste, par projet, les documents qu'un passage déposerait, ceux qu'il écarterait et le
+nombre de documents qu'il supprimerait. Pour le contrôle complet :
+
+1. `therion-update --all` dépose les sorties dans les dossiers et écrit le commentaire de rapport
+   sur l'issue de suivi.
+2. Relancer `therion-update --all` : les documents sont remplacés, le dossier garde son uuid, et
+   il n'y a pas de doublon.
+3. Un PDF de plus de 20 Mo est écarté et cité dans le rapport.
+4. Casser un `thconfig` (une inclusion absente), commiter, lancer `therion-update` : le dossier
+   garde ses anciens documents, le rapport porte l'extrait du journal, la commande sort avec le
+   code 1 et le dernier commit publié (ligne `Last published commit:`) ne bouge pas.
+5. `check-pr --pr <n> --dry-run` : le rapport montre un `.xvi` périmé quand on change un fichier
+   de données sans recompiler le dessin versionné.

@@ -11,7 +11,7 @@ CDS74/ngkarst.
 | B1 | #1 | Amorçage du dépôt : structure, règles, CI, image Docker avec Therion 6.4.1 | — | fait |
 | B2 | #2 | Socle de l'outil : lecteur minimal Therion, client ngkarst, client de forge, issue de suivi | #1 | fait |
 | B3 | #3 | `link-init` et `link-update` : lier chaque `thconfig` à une cavité de ngkarst | #2, ngkarst#727, ngkarst#728 | en cours (essais sur ngkarst et le SCASSE à faire) |
-| B4 | #4 | `therion-update` et `check-pr` : publier les sorties Therion, contrôler une PR | #3 | à faire |
+| B4 | #4 | `therion-update` et `check-pr` : publier les sorties Therion, contrôler une PR | #3 | en cours (essais sur ngkarst à faire) |
 | C1 | #5 | Parseur Therion structurel, sans perte | #2 | fait |
 | C2 | #6 | Visiteurs de l'arbre Therion | #5 | fait |
 

@@ -262,12 +262,25 @@ impl Forge for Gitea {
     }
 
     fn pr_comments(&self, number: u64) -> Result<Vec<Comment>, Error> {
-        let comments: Vec<GiteaComment> = self.call(
-            "GET",
-            &self.repo_path(&format!("/issues/{number}/comments")),
-            None,
-        )?;
-        Ok(comments.into_iter().map(Comment::from).collect())
+        let mut all: Vec<Comment> = Vec::new();
+        for page in 1_u32.. {
+            let path = self.repo_path(&format!(
+                "/issues/{number}/comments?limit={PAGE_SIZE}&page={page}"
+            ));
+            let comments: Vec<GiteaComment> = self.call("GET", &path, None)?;
+            let before = all.len();
+            for comment in comments.into_iter().map(Comment::from) {
+                // An instance that ignores `page` gives the same list again: nothing new ends
+                // the loop.
+                if !all.iter().any(|known| known.id == comment.id) {
+                    all.push(comment);
+                }
+            }
+            if all.len() == before {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     fn create_pr_comment(&self, number: u64, body: &str) -> Result<Comment, Error> {
@@ -440,6 +453,7 @@ mod tests {
         let comment = r#"{"id":7,"body":"hi","user":{"login":"bot"}}"#;
         let server = MockServer::start(vec![
             Reply::json(200, &format!("[{comment}]")),
+            Reply::json(200, &format!("[{comment}]")),
             Reply::json(201, comment),
             Reply::json(200, comment),
         ]);
@@ -455,7 +469,8 @@ mod tests {
         assert_eq!(
             targets,
             [
-                "/api/v1/repos/o/r/issues/2/comments",
+                "/api/v1/repos/o/r/issues/2/comments?limit=50&page=1",
+                "/api/v1/repos/o/r/issues/2/comments?limit=50&page=2",
                 "/api/v1/repos/o/r/issues/2/comments",
                 "/api/v1/repos/o/r/issues/comments/7"
             ]
@@ -495,5 +510,19 @@ mod tests {
             "the forge answered 404 to GET /repos/o/r/issues/99: The target couldn't be found."
         );
         assert!(!format!("{error:?} {:?}", gitea(&server)).contains(TOKEN));
+    }
+
+    #[test]
+    fn merges_the_pages_of_the_comments() {
+        let first = r#"{"id":1,"body":"a","user":{"login":"bot"}}"#;
+        let second = r#"{"id":2,"body":"b","user":{"login":"bot"}}"#;
+        let server = MockServer::start(vec![
+            Reply::json(200, &format!("[{first}]")),
+            Reply::json(200, &format!("[{first},{second}]")),
+            Reply::json(200, &format!("[{second}]")),
+        ]);
+        let comments = gitea(&server).pr_comments(2).unwrap();
+        let ids: Vec<u64> = comments.iter().map(|comment| comment.id).collect();
+        assert_eq!(ids, [1, 2]);
     }
 }

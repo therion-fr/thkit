@@ -186,8 +186,10 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
   - le dernier passage : texte libre, écrit par l'outil.
 - **S-30** Une proposition est un élément de liste `- [ ]` ou `- [x]` qui commence par le chemin
   d'un `thconfig` en span de code. L'outil garde son texte tel quel.
-- **S-31** La dernière ligne de `## State` est obligatoire et vaut
-  `` Last processed commit: `<sha>` `` ou `Last processed commit: none`.
+- **S-31** La première ligne de `## State` est obligatoire et vaut
+  `` Last processed commit: `<sha>` `` ou `Last processed commit: none`. Une seconde ligne
+  facultative, `` Last published commit: `<sha>` ``, appartient à `therion-update`
+  ([spec-publication.md](spec-publication.md), P-17).
 - **S-32** Un format illisible arrête l'outil : le message cite le numéro et le texte de la ligne.
   Une ligne vide est permise partout ; le texte avant `## Links` est réécrit par l'outil.
 - **S-33** À chaque passage, l'outil fusionne la table avec les projets trouvés :

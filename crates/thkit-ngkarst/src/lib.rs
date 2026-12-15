@@ -7,8 +7,10 @@
 //! The token never leaves the `Authorization` header: [`Token`] hides it from `Debug`, and the
 //! errors carry the status, the code and the message of ngkarst, never the request.
 
+mod documents;
 mod folders;
 
+pub use documents::{Document, UploadKind};
 pub use folders::Folder;
 
 use std::time::Duration;
@@ -161,6 +163,9 @@ pub struct Client {
     retry_delays: Vec<Duration>,
 }
 
+/// Time for one deposit: a file of 20 MB does not go through in the time of a read.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+
 impl Client {
     /// A client of the instance at `base` (for example `https://scasse.ngkarst.example`).
     #[must_use]
@@ -270,10 +275,20 @@ impl Client {
         }
     }
 
-    /// One write, never tried again: after a transport error the caller does not know whether
-    /// ngkarst did the write, and reads the state before it decides (rule L-18).
+    /// One write, never tried again after a transport error: the caller does not know whether
+    /// ngkarst did the write, and reads the state before it decides (rule L-18). A 429 is the
+    /// one exception: ngkarst refused the call before it did anything, so the write is tried
+    /// again, as often as a read (rule P-15).
     fn write(&self, path: &str, call: &Call<'_>) -> Result<String, Error> {
-        self.call_once(&format!("{}{path}", self.base), call)
+        let url = format!("{}{path}", self.base);
+        let mut delays = self.retry_delays.iter();
+        loop {
+            let result = self.call_once(&url, call);
+            match (&result, delays.next()) {
+                (Err(Error::Api { status: 429, .. }), Some(delay)) => std::thread::sleep(*delay),
+                _ => return result,
+            }
+        }
     }
 
     fn call_once(&self, url: &str, call: &Call<'_>) -> Result<String, Error> {
@@ -302,6 +317,16 @@ impl Client {
                 .header("Authorization", &authorization)
                 .header("Accept", "application/json")
                 .send_json(body),
+            Call::Multipart(content_type, body) => self
+                .agent
+                .post(url)
+                .header("Authorization", &authorization)
+                .header("Accept", "application/json")
+                .header("Content-Type", *content_type)
+                .config()
+                .timeout_global(Some(UPLOAD_TIMEOUT))
+                .build()
+                .send(*body),
             Call::Delete => self
                 .agent
                 .delete(url)
@@ -339,6 +364,8 @@ enum Call<'a> {
     Post(&'a serde_json::Value),
     Patch(&'a serde_json::Value),
     Delete,
+    /// A multipart body, built by the caller, with its `Content-Type`.
+    Multipart(&'a str, &'a [u8]),
 }
 
 /// ` (<code>)` after the status of an API error, if the body gave a code.

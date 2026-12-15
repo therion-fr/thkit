@@ -21,6 +21,7 @@ const PROPOSALS: &str = "## Proposals";
 const STATE: &str = "## State";
 const TABLE_HEADER: [&str; 4] = ["thconfig", "Cavity", "Do not publish", "Last run"];
 const LAST_COMMIT: &str = "Last processed commit:";
+const LAST_PUBLISHED: &str = "Last published commit:";
 
 /// `Last run` of a link whose project no longer exists (rule S-33).
 pub const ABSENT: &str = "absent";
@@ -98,6 +99,10 @@ pub struct Tracking {
     pub proposals: Vec<Proposal>,
     /// SHA of the last commit processed.
     pub last_commit: Option<String>,
+    /// SHA of the last commit published by `therion-update` (rule P-17). The line is optional:
+    /// `link-update` moves `last_commit`, and the two commands must not hide each other's
+    /// changes.
+    pub last_published: Option<String>,
 }
 
 /// A line of the description that does not follow the format (rule S-32).
@@ -211,6 +216,9 @@ impl Tracking {
             String::new(),
             format!("{LAST_COMMIT} {commit}"),
         ]);
+        if let Some(sha) = &self.last_published {
+            lines.push(format!("{LAST_PUBLISHED} `{sha}`"));
+        }
         let mut text = lines.join("\n");
         text.push('\n');
         text
@@ -292,6 +300,13 @@ impl Reader {
             Section::Links => self.table_line(text),
             Section::Proposals => {
                 self.tracking.proposals.push(parse_proposal(text)?);
+                Ok(())
+            }
+            Section::State if text.starts_with(LAST_PUBLISHED) => {
+                let sha = code_span(text[LAST_PUBLISHED.len()..].trim())
+                    .filter(|sha| sha.chars().all(|character| character.is_ascii_hexdigit()))
+                    .ok_or("a commit SHA in a code span is expected")?;
+                self.tracking.last_published = Some(sha.to_owned());
                 Ok(())
             }
             Section::State => {
@@ -828,5 +843,18 @@ mod tests {
             Tracking::parse(&body).unwrap_err().reason,
             "`Last processed commit:` is expected in the section State"
         );
+    }
+
+    #[test]
+    fn the_published_commit_is_optional_and_survives_a_round_trip() {
+        let old = Tracking::parse(&sample()).unwrap();
+        assert_eq!(old.last_published, None);
+        let mut tracking = old;
+        tracking.last_published = Some("bb".to_owned());
+        let text = tracking.render();
+        assert!(text.ends_with("Last published commit: `bb`\n"), "{text}");
+        assert_eq!(Tracking::parse(&text).unwrap(), tracking);
+        let bad = text.replace("`bb`", "bb");
+        assert!(Tracking::parse(&bad).is_err());
     }
 }

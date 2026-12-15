@@ -6,9 +6,12 @@
 //!   repository (see `reader_check`).
 //! - `parse-check`: campaign of the structural parser on a repository: every file read by a
 //!   project is written back unchanged, and every diagnostic is listed (see `parse_check`).
+//! - `compile-check`: compile every project of a repository as `therion-update` does, and list the
+//!   projects that do not compile (see `compile_check`).
 //! - `tracking-trial`: trial of the tracking issue on a test repository of the forge (see
 //!   `tracking_trial`).
 
+mod compile_check;
 mod parse_check;
 mod reader_check;
 mod tracking_trial;
@@ -23,6 +26,8 @@ tasks:
                     compare the files that the reader reaches with those that Therion opens
   parse-check <repository> [--exclude <folder>]... [--strict]
                     parse every file of the projects, write it back, list the diagnostics
+  compile-check <repository> [--exclude <folder>]... [--image <image>] [--only <text>]
+                    compile every project in a copy, list the projects that do not compile
   tracking-trial <owner/name>
                     run the tracking issue on a test repository of the forge (GITEA_TOKEN)";
 
@@ -38,6 +43,9 @@ fn main() -> ExitCode {
         ["tracking-trial", repository] => tracking_trial::run(repository),
         ["parse-check", rest @ ..] => {
             parse_check::Options::parse(rest).and_then(|options| parse_check::run(&options))
+        }
+        ["compile-check", rest @ ..] => {
+            compile_check::Options::parse(rest).and_then(|options| compile_check::run(&options))
         }
         ["reader-check", rest @ ..] => {
             reader_check::Options::parse(rest).and_then(|options| reader_check::run(&options))

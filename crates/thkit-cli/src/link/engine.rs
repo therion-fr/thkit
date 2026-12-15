@@ -5,8 +5,6 @@
 //! ngkarst, then writes the issue once. The issue is the source of truth: a failed write in
 //! ngkarst leaves a row that the next `link-update` brings back in line.
 
-use std::collections::BTreeMap;
-
 use thkit_forge::Forge;
 use thkit_forge::tracking::{self, ABSENT, CavityRef, Proposal, SyncAction, Tracking};
 use thkit_ngkarst::{Cavity, Entrance};
@@ -722,7 +720,6 @@ fn row_of(tracking: &Tracking, thconfig: &str) -> Option<Row> {
 }
 
 fn apply_edits(tracking: &mut Tracking, edits: Vec<Edit>) {
-    let mut moved: BTreeMap<String, String> = BTreeMap::new();
     for edit in edits {
         match edit {
             Edit::MoveRow { from, to } => {
@@ -740,7 +737,6 @@ fn apply_edits(tracking: &mut Tracking, edits: Vec<Edit>) {
                         proposal.thconfig.clone_from(&to);
                     }
                 }
-                moved.insert(from, to);
             }
             Edit::SetState { thconfig, state } => {
                 if let Some(link) = tracking

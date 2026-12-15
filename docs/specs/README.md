@@ -11,3 +11,4 @@ porte un identifiant stable.
 | [spec-parseur.md](spec-parseur.md) | Parseur Therion structurel et sans perte (#5) : lexique, blocs, commandes typées, arbre, réécriture |
 | [spec-visiteurs.md](spec-visiteurs.md) | Visiteurs de l'arbre (#6) : parcours, modifications, déplacement de fichier, renommage de `survey`, comparateur |
 | [spec-liens.md](spec-liens.md) | Liens entre `thconfig` et cavités (#3) : indices, décision, dossiers, `link-init`, `link-update` |
+| [spec-publication.md](spec-publication.md) | Publication des sorties Therion (#4) : compilation, dépôt dans le dossier, `therion-update`, `check-pr` |

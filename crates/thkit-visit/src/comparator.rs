@@ -334,24 +334,92 @@ pub(crate) fn run_envelope(
     }
     std::fs::write(local.join(envelope.file), text)
         .map_err(io(format!("write the envelope of the {side} copy")))?;
-    let mut command = match therion {
+    let command = match therion {
         Therion::Program(program) => program_command(program, &local, envelope.arguments),
         Therion::Docker { image } => {
             docker_command(image, root, folder, owner(root), envelope.arguments)?
         }
     };
-    let output = command
-        .output()
+    let run = run_limited(command, &root.join(format!("thkit-run-{side}.out")))
         .map_err(io(format!("run Therion on the {side} copy")))?;
-    if output.status.success() && local.join(envelope.product).is_file() {
+    if run.success && local.join(envelope.product).is_file() {
         return Ok(());
     }
-    let log = std::fs::read_to_string(local.join("therion.log"))
-        .unwrap_or_else(|_| String::from_utf8_lossy(&output.stderr).into_owned());
+    if run.timed_out {
+        // The log of a run that was stopped says nothing of the cause (rule P-07).
+        return Err(CompareError::Therion {
+            side,
+            log: format!(
+                "error: Therion ran more than {} minutes and was stopped",
+                RUN_LIMIT.as_secs() / 60
+            ),
+        });
+    }
+    let console = run.console;
+    let log = std::fs::read_to_string(local.join("therion.log")).unwrap_or(console);
     let lines: Vec<&str> = log.lines().collect();
     let tail = lines[lines.len().saturating_sub(20)..].join("\n");
     Err(CompareError::Therion { side, log: tail })
 }
+
+/// The longest run of Therion (rule P-07). The program is killed a little later than the limit
+/// that `docker_command` gives to the container.
+pub(crate) const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// How a limited run ended.
+struct Run {
+    success: bool,
+    /// The run went over the limit: the program was killed, or `timeout` stopped Therion in the
+    /// container (exit code 124).
+    timed_out: bool,
+    console: String,
+}
+
+/// Runs `command`, with its output in `console`, and waits for it at most [`RUN_LIMIT`] and a
+/// grace time. The command runs in its own process group, and the whole group is killed at the
+/// limit: Therion starts `cavern`, `mpost` and `pdftex`.
+fn run_limited(mut command: Command, console: &Path) -> std::io::Result<Run> {
+    let file = std::fs::File::create(console)?;
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(file.try_clone()?)
+        .stderr(file);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn()?;
+    let deadline = std::time::Instant::now() + RUN_LIMIT + std::time::Duration::from_secs(30);
+    let (success, timed_out) = loop {
+        if let Some(status) = child.try_wait()? {
+            break (status.success(), status.code() == Some(124));
+        }
+        if std::time::Instant::now() >= deadline {
+            kill_group(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            break (false, true);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let text = std::fs::read(console).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let _ = std::fs::remove_file(console);
+    Ok(Run {
+        success,
+        timed_out,
+        console: text.unwrap_or_default(),
+    })
+}
+
+/// Kills the process group that `process_group(0)` made for the child: its pid is the group id.
+#[cfg(unix)]
+fn kill_group(pid: u32) {
+    let _ = Command::new("kill")
+        .args(["-KILL", "--"])
+        .arg(format!("-{pid}"))
+        .status();
+}
+
+#[cfg(not(unix))]
+fn kill_group(_: u32) {}
 
 /// The user and group that own `path`, for the container to write as them.
 #[cfg(unix)]
@@ -419,6 +487,9 @@ fn docker_command(
     user: Option<String>,
     arguments: &[&str],
 ) -> Result<Command, CompareError> {
+    // `timeout` inside the container stops Therion itself: killing the client of Docker would
+    // leave the container running.
+    let limit = RUN_LIMIT.as_secs().to_string();
     if image.starts_with('-') {
         return Err(CompareError::Image(image.to_owned()));
     }
@@ -434,7 +505,7 @@ fn docker_command(
         .arg("-w")
         .arg(Path::new("/w").join(folder))
         .arg(image)
-        .arg("therion")
+        .args(["timeout", &limit, "therion"])
         .args(arguments);
     Ok(command)
 }
@@ -683,6 +754,8 @@ mod tests {
                 "-w",
                 "/w/cave",
                 "thkit:local",
+                "timeout",
+                "600",
                 "therion",
                 "--reproducible-output",
                 "--generate-output-crc",

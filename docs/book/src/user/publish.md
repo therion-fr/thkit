@@ -1,0 +1,184 @@
+# `thkit therion-update` and `thkit check-pr`: publish and check the outputs
+
+`thkit therion-update` compiles the projects that a push changed, and publishes their outputs on
+ngkarst. `thkit check-pr` compiles the projects that a pull request changes, and reports what it
+finds in one comment of the pull request. `therion-update` needs the links of
+[`link-init` and `link-update`](links.md): it publishes a project only if its row in the tracking
+issue holds a cavity. `check-pr` warns about a project without a link.
+
+Both commands need `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` and `GITEA_TOKEN` (it writes the issue
+and the comments). `therion-update` also needs `NGKARST_TOKEN` and the address of ngkarst
+(`NGKARST_URL`, or `.thkit.toml` with `NGKARST_TRUSTED_HOSTS`, as for the links). `check-pr` calls
+nothing on ngkarst.
+
+## What the commands do
+
+Each project is compiled in a clean copy of the repository. The copy has no `.git` folder and no
+`therion.ini`, and the commands remove the `system` commands of the project from it. The commands
+add one export, a `.3d` model, to the exports of the project. Therion runs for ten minutes at most
+on one project. The repository does not change.
+
+`therion-update` does this for each linked project that the commits touched:
+
+1. It compiles the project.
+2. It deposits the outputs in the folder of the project on ngkarst.
+3. It deletes the documents that the folder held before the pass, sub-folders included.
+
+The pass replaces the whole content of the folder: do not put a document there by hand.
+The folder keeps its identifier and its lock. If the compilation or a deposit fails, the folder
+keeps its old documents. A project is **touched** if its `thconfig` or a file that it reads
+changed since the last commit published. A linked project with an empty folder is published too:
+its link is new. `--all` publishes every linked project. `--dry-run` compiles and reports, and
+writes nothing.
+
+```sh
+thkit therion-update --dry-run
+thkit therion-update
+```
+
+Both commands take `--repo path` to read another repository. `--therion path` names the Therion
+program (default: `therion` in `PATH`), and `--docker-image image` runs the Therion of a Docker
+image. In the image of thkit, the default works.
+
+### What happens to each output
+
+| Output | Action |
+|---|---|
+| `.pdf`, `.svg`, `.png` | deposited, type `topographie` |
+| `.kml`, `.kmz` | deposited, type `topographie_kml` |
+| `.lox`, `.3d` | deposited, type `topo_logiciel` |
+| `.xvi`, `.log`, `.crc` | not deposited, not reported |
+| `.html` | discarded: ngkarst refuses this format |
+| a file of more than 20 MB | discarded: a folder takes no more from a service account |
+| any other file | deposited without a type: ngkarst proposes one, or refuses it |
+
+The model that thkit adds is deposited as `<folder of the thconfig>.3d`. A file that ngkarst
+refuses is discarded and named in the report. It is not an error. Two outputs with one name keep
+their path in their name, with `_` for `/`.
+
+### The report and the commit published
+
+`therion-update` writes one comment on the tracking issue, and rewrites it at each pass that
+works on a project. For each project it says what it published, what it discarded, or why it
+failed, with an extract of the Therion log. The `Last run` column of the table does not change.
+
+The last commit published moves only if every touched project is published. If one fails, the
+other projects are published, the command exits with the code 1, and the next pass tries again.
+This commit is its own line in the tracking issue (`Last published commit:`). `link-update` moves
+the last commit processed, and the two commands do not hide their changes from each other.
+
+## `thkit check-pr`
+
+```sh
+thkit check-pr --pr 42
+```
+
+`check-pr` compiles the projects that the pull request touches, linked or not. The pull request
+starts at the common ancestor of `HEAD` and `origin/$GITHUB_BASE_REF` (`origin/main` if the
+variable is missing). `--base commit` gives another start. The command fails (exit code 1) in two
+cases (`--pr` is required, `--repo`, `--therion` and `--docker-image` work as above):
+
+- a compilation fails;
+- a versioned `.xvi` file differs from the file that the compilation writes at the same path. The
+  command compares the bytes: two compilations of one project give the same `.xvi`. Compile the
+  project again and commit the new file.
+
+The command warns, and does not fail, for a project that has an export and no link: the project
+has no cavity, or no row in the tracking issue. The comment also lists the outputs that ngkarst
+would refuse, and the link of each project. The comment is the same one at each push. A pull
+request that touches no project gets no comment. `--dry-run` shows the report and writes nothing.
+
+## Workflows for a survey repository
+
+The jobs run in the image of thkit. Fetch the whole history of the repository: the commands read
+the commits since the last commit published or processed. Run the passes of `therion-update` and
+`link-update` one at a time, from the default branch. Run `link-update` first. The other order is
+safe: a project that `link-update` has not settled yet fails (`renamed project without a link`
+for a renamed `thconfig`, `no folder for this project` for a new link), the commit published does
+not move, and the next pass publishes it.
+
+```yaml
+name: Publish
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: thkit
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    container:
+      image: archive.cds74.org/cds74/thkit:0.1.0
+      credentials:
+        username: ${{ secrets.REGISTRY_USER }}
+        password: ${{ secrets.REGISTRY_TOKEN }}
+    env:
+      GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+      NGKARST_TOKEN: ${{ secrets.NGKARST_TOKEN }}
+      NGKARST_URL: ${{ vars.NGKARST_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: thkit link-update
+      - run: thkit therion-update
+        if: ${{ !cancelled() }}
+```
+
+The weekly pass finds the projects that are new or renamed, and proposes their links. It also
+repairs a row that failed.
+
+```yaml
+name: Links
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+
+concurrency:
+  group: thkit
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    container:
+      image: archive.cds74.org/cds74/thkit:0.1.0
+      credentials:
+        username: ${{ secrets.REGISTRY_USER }}
+        password: ${{ secrets.REGISTRY_TOKEN }}
+    env:
+      GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+      NGKARST_TOKEN: ${{ secrets.NGKARST_TOKEN }}
+      NGKARST_URL: ${{ vars.NGKARST_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: thkit link-init
+      - run: thkit link-update --all
+```
+
+```yaml
+name: Check
+on:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container:
+      image: archive.cds74.org/cds74/thkit:0.1.0
+      credentials:
+        username: ${{ secrets.REGISTRY_USER }}
+        password: ${{ secrets.REGISTRY_TOKEN }}
+    env:
+      GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: thkit check-pr --pr ${{ github.event.pull_request.number }}
+```
+
+`check-pr` reads the tracking issue and the forge only: it needs no `NGKARST_TOKEN`.

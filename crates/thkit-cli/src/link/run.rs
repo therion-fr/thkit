@@ -96,15 +96,7 @@ fn run(options: &Options, mode: &Mode, all: bool, out: &mut dyn Write) -> Result
     let forge = Gitea::from_env().map_err(tracking::SyncError::from)?;
     let client = Client::from_env(config.ngkarst.url.as_deref())?;
     let head = git_head(&root);
-    // A Git repository that gives no commit (unsafe directory, no commit yet) would leave the
-    // issue without the commit of the pass, and the deletions would stay blocked (rule L-27).
-    if head.is_none() && !options.dry_run && root.join(".git").exists() {
-        return Err(Error::Git(
-            "cannot read the commit of HEAD (does the repository have a commit, and is it a safe \
-             directory?)"
-                .to_owned(),
-        ));
-    }
+    require_head(head.as_deref(), options.dry_run, &root)?;
     let mode = match mode {
         Mode::Init(_) => {
             // The renames since the last commit belong to `link-update`.
@@ -164,6 +156,20 @@ fn run(options: &Options, mode: &Mode, all: bool, out: &mut dyn Write) -> Result
     report(out, &result?)
 }
 
+/// A Git repository that gives no commit (unsafe directory, no commit yet) would leave the issue
+/// without the commit of the pass, and the deletions would stay blocked (rule L-27): the commands
+/// stop, except with `--dry-run`.
+pub(crate) fn require_head(head: Option<&str>, dry_run: bool, root: &Path) -> Result<(), Error> {
+    if head.is_none() && !dry_run && root.join(".git").exists() {
+        return Err(Error::Git(
+            "cannot read the commit of HEAD (does the repository have a commit, and is it a safe \
+             directory?)"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn report(out: &mut dyn Write, summary: &Summary) -> Result<(), Error> {
     for line in &summary.lines {
         writeln!(out, "{line}")?;
@@ -199,7 +205,7 @@ impl EntranceSource for TherionSource<'_> {
 }
 
 /// The commit that the working copy is at, if Git can tell.
-fn git_head(root: &Path) -> Option<String> {
+pub(crate) fn git_head(root: &Path) -> Option<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -212,7 +218,7 @@ fn git_head(root: &Path) -> Option<String> {
 }
 
 /// What Git says changed since `last`, renames included (rule L-24).
-fn changes_since(root: &Path, last: &str) -> Result<UpdateOptions, Error> {
+pub(crate) fn changes_since(root: &Path, last: &str) -> Result<UpdateOptions, Error> {
     // A checkout behind the last processed commit, or a rewritten history, would read the files
     // that came later as deleted: stop before any folder is deleted (rule L-21).
     let ancestor = Command::new("git")
@@ -222,8 +228,8 @@ fn changes_since(root: &Path, last: &str) -> Result<UpdateOptions, Error> {
         .output()?;
     if ancestor.status.code() == Some(1) {
         return Err(Error::Git(format!(
-            "the last processed commit {last} is not an ancestor of HEAD: update the checkout, \
-             or the history was rewritten"
+            "the commit {last} (the last commit processed or published, or the base of the branch) is \
+             not an ancestor of HEAD: update the checkout, or the history was rewritten"
         )));
     }
     let output = Command::new("git")
@@ -273,7 +279,7 @@ pub(crate) fn parse_name_status(text: &str) -> UpdateOptions {
 
 #[cfg(test)]
 mod tests {
-    use super::{changes_since, git_head};
+    use super::{Summary, changes_since, git_head, report, require_head};
     use std::path::Path;
     use std::process::Command;
 
@@ -321,6 +327,38 @@ mod tests {
         git(&folder, &["checkout", "-q", "-"]);
         let unknown = "0123456789abcdef0123456789abcdef01234567";
         assert!(changes_since(&folder, unknown).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_row_in_error_gives_an_error_after_the_report() {
+        let summary = Summary {
+            lines: vec!["zone/a: error: no cavity".to_owned()],
+            errors: 1,
+            ..Summary::default()
+        };
+        let mut out = Vec::new();
+        let result = report(&mut out, &summary);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "zone/a: error: no cavity\n"
+        );
+        assert!(matches!(result, Err(crate::Error::Links(1))));
+        assert!(report(&mut Vec::new(), &Summary::default()).is_ok());
+    }
+
+    #[test]
+    fn a_repository_without_a_readable_head_stops_the_commands_but_not_a_dry_run() {
+        let folder = std::env::temp_dir().join(format!("thkit-head-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        // A Git repository that gives no commit.
+        assert!(require_head(None, false, &folder).is_err());
+        assert!(require_head(None, true, &folder).is_ok());
+        assert!(require_head(Some("0123456789abcdef"), false, &folder).is_ok());
+        std::fs::remove_dir_all(&folder).unwrap();
+        // A folder that is no Git repository has no commit to write.
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(require_head(None, false, &folder).is_ok());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

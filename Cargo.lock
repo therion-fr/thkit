@@ -1271,6 +1271,7 @@ dependencies = [
  "thkit-forge",
  "thkit-parser",
  "thkit-testkit",
+ "thkit-visit",
 ]
 
 [[package]]

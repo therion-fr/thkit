@@ -16,6 +16,7 @@ thm = "thm"
 Copie = "Copie"
 # `café` cut after its last ASCII byte, as Therion trims it (test of the line reader).
 caf = "caf"
-# Field names of the API of ngkarst (French): `acces`, `createur`.
+# Field names of the API of ngkarst (French): `acces`, `createur`, `groupes`.
 acces = "acces"
 createur = "createur"
+groupes = "groupes"

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use thkit_testkit::{TempTree, workspace_root};
 use thkit_visit::{
-    Corpus, Exporter, SurveyRename, Therion, Verdict, compare, move_file, rename_survey,
+    Compiler, Corpus, Exporter, SurveyRename, Therion, Verdict, compare, move_file, rename_survey,
 };
 
 fn therion() -> Therion {
@@ -173,4 +173,30 @@ fn exports_the_entrances_in_wgs84_and_leaves_the_repository_alone() {
         std::fs::read_to_string(tree.path("a/thconfig")).unwrap(),
         config
     );
+}
+
+#[test]
+#[ignore = "runs Therion"]
+fn compiles_a_public_sample_and_lists_its_outputs() {
+    let corpus = basics();
+    let work = TempTree::new("compile-basics", &[]);
+    let therion = therion();
+    let mut compiler = Compiler::new(&corpus, &therion, &work.root().join("w"));
+    let thconfig = corpus.root.join("thconfig");
+    let result = compiler.compile(&thconfig).unwrap();
+    let names: Vec<&str> = result
+        .outputs
+        .iter()
+        .map(thkit_visit::Output::name)
+        .collect();
+    for expected in [
+        "rabbit-plan.pdf",
+        "rabbit-plan.svg",
+        "rabbit.lox",
+        "thkit-model.3d",
+    ] {
+        assert!(names.contains(&expected), "{expected} in {names:?}");
+    }
+    // The sample of the repository got no file.
+    assert!(!corpus.root.join("thkit-model.3d").exists());
 }

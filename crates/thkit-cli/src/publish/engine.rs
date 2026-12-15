@@ -1,0 +1,954 @@
+//! The pass of `therion-update` (rules P-01 to P-20 of `docs/specs/spec-publication.md`).
+//!
+//! For each linked project that the commits touched, the pass compiles the project, deposits the
+//! outputs in its folder, then deletes the outputs of the last pass. A failure stops the project,
+//! never the pass. The commit processed moves only when every project worked.
+
+use std::fmt::Write as _;
+
+use thkit_forge::Forge;
+use thkit_forge::tracking;
+use thkit_ngkarst::Error as NgkError;
+
+use super::outputs::{self, Plan};
+use super::{Build, Store};
+use crate::Error;
+use crate::link::clues::plain;
+use crate::link::reference;
+
+/// Marker of the report that the pass keeps on the tracking issue.
+pub(crate) const MARKER: &str = "<!-- thkit:therion-update -->";
+
+/// A project of the repository, as the pass sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Target {
+    /// Path of the `thconfig`, relative to the root of the repository, with `/`.
+    pub(crate) thconfig: String,
+    /// The paths that the project reads, and the paths whose creation Therion would read instead.
+    pub(crate) watched: Vec<String>,
+    /// `true` if the project has an active `export`.
+    pub(crate) exports: bool,
+}
+
+/// What the pass knows of the history.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Options {
+    /// Publish every linked project (`--all`, or no commit processed yet).
+    pub(crate) all: bool,
+    /// The paths that changed since the last commit processed.
+    pub(crate) changed: Vec<String>,
+    /// The `thconfig` renamed since the last commit: old path, new path.
+    pub(crate) renames: Vec<(String, String)>,
+}
+
+/// What a pass did.
+#[derive(Debug, Default)]
+pub(crate) struct Summary {
+    /// The report, one line per project.
+    pub(crate) lines: Vec<String>,
+    /// Projects that failed (rule P-18).
+    pub(crate) failed: usize,
+    /// Projects that the pass worked on.
+    pub(crate) processed: usize,
+    /// `true` if the pass moved the commit processed.
+    pub(crate) advanced: bool,
+}
+
+/// The pass.
+pub(crate) struct Engine<'a> {
+    pub(crate) forge: &'a dyn Forge,
+    pub(crate) store: &'a dyn Store,
+    pub(crate) build: &'a mut dyn Build,
+    /// The repository `owner/name`, for the references of the folders.
+    pub(crate) repository: &'a str,
+    /// Compile and report; write nothing (rule P-19).
+    pub(crate) dry_run: bool,
+}
+
+/// The result of the work on a project.
+struct Outcome {
+    line: String,
+    markdown: String,
+    failed: bool,
+}
+
+impl Outcome {
+    fn failure(thconfig: &str, what: &str, detail: &str) -> Self {
+        let first = plain(&headline(detail)).trim().to_owned();
+        let line = format!("{thconfig}: {what}: {first}");
+        Self {
+            markdown: format!(
+                "- `{}`: {what}\n{}",
+                code_safe(thconfig),
+                fenced(&excerpt(detail))
+            ),
+            line,
+            failed: true,
+        }
+    }
+}
+
+/// The text of a report, cut at 60 000 characters with a note.
+pub(crate) fn truncated(text: &str) -> String {
+    if text.chars().count() <= 60_000 {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(59_900).collect();
+    cut.push_str("\n\n(report cut: too long)\n");
+    cut
+}
+
+/// A text in an inline code span.
+pub(crate) fn code_safe(text: &str) -> String {
+    text.replace(['`', '\n', '\r'], " ")
+}
+
+/// A short extract of a log: the lines that name an error, else the last lines (rule P-16).
+pub(crate) fn excerpt(log: &str) -> String {
+    let lines: Vec<&str> = log.lines().filter(|line| !line.trim().is_empty()).collect();
+    let errors: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| line.to_ascii_lowercase().contains("error"))
+        .take(8)
+        .collect();
+    let chosen: Vec<&str> = if errors.is_empty() {
+        lines[lines.len().saturating_sub(8)..].to_vec()
+    } else {
+        errors
+    };
+    chosen
+        .iter()
+        .map(|line| line.chars().take(200).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The line that tells what failed: the first line that names an error, else the last line.
+pub(crate) fn headline(log: &str) -> String {
+    let lines: Vec<&str> = log.lines().filter(|line| !line.trim().is_empty()).collect();
+    lines
+        .iter()
+        .find(|line| line.to_ascii_lowercase().contains("error"))
+        .or_else(|| lines.last())
+        .map_or_else(String::new, |line| line.chars().take(200).collect())
+}
+
+/// A block of code that its content cannot close, inside a list item: each line has the
+/// indent of the item.
+pub(crate) fn fenced(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let mut block = String::from("\n  ````\n");
+    for line in text.replace('`', "'").lines() {
+        block.push_str("  ");
+        block.push_str(line);
+        block.push('\n');
+    }
+    block.push_str("  ````\n");
+    block
+}
+
+/// `true` if the project reads a file that changed (rule P-01).
+pub(crate) fn touched(target: &Target, options: &Options) -> bool {
+    options.all
+        || target
+            .watched
+            .iter()
+            .any(|path| options.changed.contains(path))
+}
+
+/// Status codes by which ngkarst refuses one file, not the call (rule P-11): bad request, too
+/// large, format refused, invalid.
+fn refuses_the_file(error: &NgkError) -> bool {
+    matches!(
+        error,
+        NgkError::Api {
+            status: 400 | 413 | 415 | 422,
+            ..
+        }
+    )
+}
+
+impl Engine<'_> {
+    /// Runs the pass.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the tracking issue cannot be read or written. A failure on one project goes
+    /// in the report (rule P-18).
+    pub(crate) fn run(
+        &mut self,
+        targets: &[Target],
+        head: Option<&str>,
+        options: &Options,
+    ) -> Result<Summary, Error> {
+        let (issue, before) = tracking::read(self.forge)?.ok_or(Error::NoTrackingIssue)?;
+        let mut summary = Summary::default();
+        let mut markdown = Vec::new();
+        for target in targets {
+            let cavity = before
+                .links
+                .iter()
+                .find(|link| link.thconfig == target.thconfig)
+                .filter(|link| !link.do_not_publish)
+                .and_then(|link| link.cavity.as_ref());
+            let Some(cavity) = cavity else {
+                // A renamed project that no row follows yet waits for `link-update`: the commit
+                // published stays where it is, else the project would never be published.
+                if options.renames.iter().any(|(_, to)| *to == target.thconfig) {
+                    let outcome = Outcome::failure(
+                        &target.thconfig,
+                        "renamed project without a link",
+                        "run thkit link-update, then thkit therion-update",
+                    );
+                    summary.processed += 1;
+                    summary.failed += 1;
+                    summary.lines.push(outcome.line);
+                    markdown.push(outcome.markdown);
+                }
+                continue;
+            };
+            // A project that no commit touched is published anyway if its folder is empty: its
+            // link is new (rule P-01).
+            if !touched(target, options) && !self.folder_is_empty(target, &cavity.uuid) {
+                continue;
+            }
+            let outcome = self.project(target, &cavity.uuid);
+            summary.processed += 1;
+            if outcome.failed {
+                summary.failed += 1;
+            }
+            summary.lines.push(outcome.line);
+            markdown.push(outcome.markdown);
+        }
+        summary.lines.push(format!(
+            "{} projects published, {} failed",
+            summary.processed - summary.failed,
+            summary.failed
+        ));
+        if self.dry_run {
+            summary.lines.push("dry run: nothing written".to_owned());
+            return Ok(summary);
+        }
+        if summary.processed > 0 {
+            let body = report(head, &markdown, summary.failed);
+            // The report is a convenience: a failed write does not undo the publication.
+            if let Err(error) =
+                super::comment::upsert(self.forge, issue.number, MARKER, &body, true)
+            {
+                eprintln!("warning: cannot write the report on the tracking issue: {error}");
+            }
+        }
+        // The commit moves only if every project worked (rule P-17). The cells of the table keep
+        // their text: `link-update` compares them with the folders (rule L-23).
+        if summary.failed == 0 && head.is_some() {
+            // Every row stays as it is, the rows of the projects that left Git included: `merge`
+            // marks `absent` the rows that `found` lacks, and that is the work of `link-update`.
+            let mut found: Vec<(String, String)> = before
+                .links
+                .iter()
+                .map(|link| (link.thconfig.clone(), link.last_run.clone()))
+                .collect();
+            for target in targets {
+                let known = found
+                    .iter()
+                    .any(|(thconfig, _)| *thconfig == target.thconfig);
+                if !known && !target.thconfig.contains(['|', '`', '\n', '\r']) {
+                    found.push((target.thconfig.clone(), "new".to_owned()));
+                }
+            }
+            // `last_commit` is the commit of `link-update`: the two commands keep their own.
+            let synced = tracking::sync_with(self.forge, &found, None, |tracking| {
+                tracking.last_published = head.map(str::to_owned);
+            });
+            match synced {
+                Ok((_, _, action)) => summary.advanced = action == tracking::SyncAction::Updated,
+                Err(error) => {
+                    // The projects are published already: the report must not be lost.
+                    for line in &summary.lines {
+                        eprintln!("{line}");
+                    }
+                    return Err(error.into());
+                }
+            }
+        }
+        Ok(summary)
+    }
+
+    /// `true` if the folder of the project exists on the cavity and holds no document.
+    fn folder_is_empty(&self, target: &Target, cavity: &str) -> bool {
+        let reference = reference(self.repository, &target.thconfig);
+        let Ok(folders) = self.store.find_folders(&reference) else {
+            return false;
+        };
+        match folders.as_slice() {
+            [folder] if folder.cavity.as_deref() == Some(cavity) => self
+                .store
+                .folder_documents(cavity, &folder.uuid)
+                .is_ok_and(|documents| documents.is_empty()),
+            _ => false,
+        }
+    }
+
+    /// The work on one project.
+    fn project(&mut self, target: &Target, cavity: &str) -> Outcome {
+        let thconfig = target.thconfig.as_str();
+        let reference = reference(self.repository, thconfig);
+        let folder = match self.store.find_folders(&reference) {
+            Err(error) => {
+                return Outcome::failure(thconfig, "cannot read the folders", &error.to_string());
+            }
+            Ok(folders) => match folders.as_slice() {
+                [folder] => folder.clone(),
+                [] => {
+                    return Outcome::failure(
+                        thconfig,
+                        "no folder for this project",
+                        "run thkit link-update",
+                    );
+                }
+                _ => {
+                    return Outcome::failure(
+                        thconfig,
+                        "several folders for this project",
+                        "delete the extra folders in ngkarst",
+                    );
+                }
+            },
+        };
+        if folder.cavity.as_deref() != Some(cavity) {
+            return Outcome::failure(
+                thconfig,
+                "the folder is on another cavity than the link",
+                "run thkit link-update",
+            );
+        }
+        let built = match self.build.compile(thconfig) {
+            Ok(built) => built,
+            Err(error) => return Outcome::failure(thconfig, "compile fails", &error),
+        };
+        let plan = outputs::plan(thconfig, &built.outputs);
+        let existing = match self.store.folder_documents(cavity, &folder.uuid) {
+            Ok(documents) => documents,
+            Err(error) => {
+                return Outcome::failure(thconfig, "cannot read the folder", &error.to_string());
+            }
+        };
+        if self.dry_run {
+            return dry_report(thconfig, &plan, existing.len());
+        }
+        self.deposit(thconfig, cavity, &folder.uuid, &built, &plan, &existing)
+    }
+
+    /// Deposits, then deletes (rule P-13).
+    fn deposit(
+        &self,
+        thconfig: &str,
+        cavity: &str,
+        folder: &str,
+        built: &super::Built,
+        plan: &Plan,
+        existing: &[thkit_ngkarst::Document],
+    ) -> Outcome {
+        let mut deposited = 0_usize;
+        let mut refused: Vec<String> = plan
+            .discard
+            .iter()
+            .map(|discard| format!("`{}` ({})", code_safe(&discard.name), discard.reason))
+            .collect();
+        for deposit in &plan.deposit {
+            let produced = &built.outputs[deposit.index];
+            let bytes = match std::fs::read(&produced.path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    return Outcome::failure(
+                        thconfig,
+                        "publish fails",
+                        &format!("cannot read {}: {error}", deposit.name),
+                    );
+                }
+            };
+            match self
+                .store
+                .upload(cavity, folder, &deposit.name, &bytes, deposit.kind)
+            {
+                Ok(_) => deposited += 1,
+                Err(error) if refuses_the_file(&error) => {
+                    refused.push(format!(
+                        "`{}` (refused by ngkarst)",
+                        code_safe(&deposit.name)
+                    ));
+                }
+                // The old documents stay: the folder is never left empty (rule P-13).
+                Err(error) => {
+                    return Outcome::failure(
+                        thconfig,
+                        "publish fails",
+                        &format!("{}: {error}", deposit.name),
+                    );
+                }
+            }
+        }
+        if deposited == 0 {
+            return Outcome::failure(
+                thconfig,
+                "nothing to deposit",
+                "the previous documents stay in the folder",
+            );
+        }
+        let mut deleted = 0_usize;
+        let mut not_deleted = Vec::new();
+        for document in existing {
+            match self.store.delete_document(&document.uuid) {
+                Ok(()) => deleted += 1,
+                Err(error) => not_deleted.push(format!("{}: {error}", document.uuid)),
+            }
+        }
+        if !not_deleted.is_empty() {
+            return Outcome::failure(
+                thconfig,
+                "publish fails",
+                &format!("cannot delete {}", not_deleted.join("; ")),
+            );
+        }
+        let mut line = format!("{thconfig}: published {deposited} documents, deleted {deleted}");
+        let mut markdown = format!(
+            "- `{}`: published {deposited} documents, deleted {deleted} previous",
+            code_safe(thconfig)
+        );
+        if !refused.is_empty() {
+            let names = refused.join(", ");
+            let _ = write!(line, ", discarded {names}");
+            let _ = write!(markdown, ", discarded: {names}");
+        }
+        Outcome {
+            line,
+            markdown,
+            failed: false,
+        }
+    }
+}
+
+fn dry_report(thconfig: &str, plan: &Plan, existing: usize) -> Outcome {
+    let names: Vec<&str> = plan.deposit.iter().map(|d| d.name.as_str()).collect();
+    let mut line = format!(
+        "{thconfig}: would deposit {} ({}), delete {existing}",
+        names.len(),
+        names
+            .iter()
+            .map(|name| format!("`{}`", code_safe(name)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    if !plan.discard.is_empty() {
+        let discarded: Vec<String> = plan
+            .discard
+            .iter()
+            .map(|d| format!("`{}` ({})", code_safe(&d.name), d.reason))
+            .collect();
+        let _ = write!(line, ", discard {}", discarded.join(", "));
+    }
+    Outcome {
+        markdown: String::new(),
+        line,
+        failed: false,
+    }
+}
+
+/// The report on the tracking issue (rule P-16).
+fn report(head: Option<&str>, projects: &[String], failed: usize) -> String {
+    let commit = head.map_or_else(String::new, |head| {
+        format!(" at `{}`", head.chars().take(8).collect::<String>())
+    });
+    let mut text = format!("{MARKER}\n### therion-update{commit}\n\n");
+    if failed > 0 {
+        let _ = write!(
+            text,
+            "{failed} projects failed: the commit processed does not move.\n\n"
+        );
+    }
+    for project in projects {
+        text.push_str(project);
+        if !project.ends_with('\n') {
+            text.push('\n');
+        }
+    }
+    truncated(&text)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use thkit_ngkarst::{Document, Error as NgkError, Folder, UploadKind};
+
+    use super::{Engine, MARKER, Options};
+    use crate::publish::Store;
+    use crate::publish::testing::{A, B, CAVITY, FIRST, Fake, Forges, targets};
+
+    const REPO: &str = "o/r";
+    const OTHER: &str = "1c8d3b7f-3a4e-4d2c-8b9f-6e5a4d3c2b1a";
+    const HEAD: &str = "9f3c2b1a05089e17f58bd5de8fa204407989558f";
+
+    #[derive(Default)]
+    struct Memory {
+        folders: Vec<Folder>,
+        documents: RefCell<Vec<Document>>,
+        calls: RefCell<Vec<String>>,
+        /// File name → status of the answer to its deposit.
+        fail_deposit: HashMap<&'static str, u16>,
+        /// Every deletion fails.
+        fail_delete: bool,
+    }
+
+    impl Memory {
+        fn with_folders(folders: &[(&str, &str)]) -> Self {
+            Self {
+                folders: folders
+                    .iter()
+                    .map(|(thconfig, cavity)| Folder {
+                        uuid: format!("folder-{thconfig}"),
+                        title: (*thconfig).to_owned(),
+                        reference: Some(format!("{REPO}#{thconfig}")),
+                        cavity: Some((*cavity).to_owned()),
+                        locked: true,
+                    })
+                    .collect(),
+                ..Self::default()
+            }
+        }
+
+        fn holding(self, names: &[&str]) -> Self {
+            *self.documents.borrow_mut() = names
+                .iter()
+                .map(|name| Document {
+                    uuid: format!("old-{name}"),
+                    title: (*name).to_owned(),
+                })
+                .collect();
+            self
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.borrow().clone()
+        }
+    }
+
+    impl Store for Memory {
+        fn find_folders(&self, reference: &str) -> Result<Vec<Folder>, NgkError> {
+            Ok(self
+                .folders
+                .iter()
+                .filter(|folder| folder.reference.as_deref() == Some(reference))
+                .cloned()
+                .collect())
+        }
+        fn folder_documents(&self, _: &str, _: &str) -> Result<Vec<Document>, NgkError> {
+            Ok(self.documents.borrow().clone())
+        }
+        fn upload(
+            &self,
+            _: &str,
+            _: &str,
+            name: &str,
+            _: &[u8],
+            _: Option<UploadKind>,
+        ) -> Result<Document, NgkError> {
+            self.calls.borrow_mut().push(format!("upload {name}"));
+            if let Some(status) = self.fail_deposit.get(name) {
+                return Err(NgkError::Api {
+                    status: *status,
+                    code: None,
+                    message: "no".to_owned(),
+                });
+            }
+            let document = Document {
+                uuid: format!("new-{}-{name}", self.calls.borrow().len()),
+                title: name.to_owned(),
+            };
+            self.documents.borrow_mut().push(document.clone());
+            Ok(document)
+        }
+        fn delete_document(&self, document: &str) -> Result<(), NgkError> {
+            self.calls.borrow_mut().push(format!("delete {document}"));
+            if self.fail_delete {
+                return Err(NgkError::Transport("down".to_owned()));
+            }
+            self.documents
+                .borrow_mut()
+                .retain(|candidate| candidate.uuid != document);
+            Ok(())
+        }
+    }
+
+    fn run(
+        forge: &Forges,
+        store: &Memory,
+        build: &mut Fake,
+        options: &Options,
+        dry_run: bool,
+    ) -> Result<super::Summary, crate::Error> {
+        Engine {
+            forge,
+            store,
+            build,
+            repository: REPO,
+            dry_run,
+        }
+        .run(&targets(), Some(HEAD), options)
+    }
+
+    fn changed(paths: &[&str]) -> Options {
+        Options {
+            all: false,
+            changed: paths.iter().map(|path| (*path).to_owned()).collect(),
+            renames: Vec::new(),
+        }
+    }
+
+    fn two_rows() -> Forges {
+        Forges::with_rows(&[
+            (A, Some(CAVITY), false, &format!("ok {CAVITY}")),
+            (B, Some(CAVITY), false, &format!("ok {CAVITY}")),
+        ])
+    }
+
+    #[test]
+    fn deposits_then_deletes_and_moves_the_commit() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, &format!("ok {CAVITY}"))]);
+        let store = Memory::with_folders(&[(A, CAVITY)]).holding(&["old.pdf"]);
+        let mut build = Fake::new();
+        let summary = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        assert_eq!(summary.failed, 0);
+        assert_eq!(
+            store.calls(),
+            [
+                "upload plan.pdf",
+                "upload cave.lox",
+                "upload A.3d",
+                "delete old-old.pdf"
+            ]
+        );
+        let tracking = forge.tracking();
+        assert_eq!(tracking.last_published.as_deref(), Some(HEAD));
+        assert_eq!(tracking.links[0].last_run, format!("ok {CAVITY}"));
+        assert!(forge.report().unwrap().starts_with(MARKER));
+    }
+
+    #[test]
+    fn the_commit_of_link_update_stays_where_it_is() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let store = Memory::with_folders(&[(A, CAVITY)]);
+        let mut build = Fake::new();
+        run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        let tracking = forge.tracking();
+        assert_eq!(tracking.last_commit.as_deref(), Some(FIRST));
+        assert_eq!(tracking.last_published.as_deref(), Some(HEAD));
+    }
+
+    #[test]
+    fn a_new_link_with_an_empty_folder_is_published_without_a_change() {
+        let forge = two_rows();
+        let store = Memory::with_folders(&[(A, CAVITY)]);
+        let mut build = Fake::new();
+        // `B` has no folder: the row is the work of `link-update`.
+        let summary = run(&forge, &store, &mut build, &changed(&["README.md"]), false).unwrap();
+        assert_eq!(build.compiled, [A]);
+        assert_eq!(summary.failed, 0);
+        // The folder now holds documents: the next pass leaves the project alone.
+        let mut build = Fake::new();
+        run(&forge, &store, &mut build, &changed(&["README.md"]), false).unwrap();
+        assert_eq!(build.compiled.len(), 0);
+    }
+
+    #[test]
+    fn a_second_pass_without_change_writes_nothing() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, &format!("ok {CAVITY}"))]);
+        let store = Memory::with_folders(&[(A, CAVITY)]);
+        let mut build = Fake::new();
+        run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        let writes = *forge.writes.borrow();
+        let calls = store.calls().len();
+        let summary = run(&forge, &store, &mut build, &changed(&[]), false).unwrap();
+        assert_eq!(summary.processed, 0);
+        assert_eq!(*forge.writes.borrow(), writes);
+        assert_eq!(store.calls().len(), calls);
+    }
+
+    #[test]
+    fn only_the_touched_linked_projects_are_compiled() {
+        let forge = Forges::with_rows(&[
+            (A, Some(CAVITY), false, "ok"),
+            (B, Some(CAVITY), true, "not published"),
+            ("zone/C/thconfig", None, false, "waiting"),
+        ]);
+        let store = Memory::with_folders(&[(A, CAVITY), (B, CAVITY)]);
+        let mut build = Fake::new();
+        // A file that the project reads, not its `thconfig`, changed.
+        run(
+            &forge,
+            &store,
+            &mut build,
+            &changed(&["zone/A/data.th", "zone/B/data.th"]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(build.compiled, [A]);
+        // Every linked project, with `--all`.
+        let mut build = Fake::new();
+        let all = Options {
+            all: true,
+            changed: Vec::new(),
+            renames: Vec::new(),
+        };
+        run(&forge, &store, &mut build, &all, false).unwrap();
+        assert_eq!(build.compiled, [A]);
+    }
+
+    #[test]
+    fn a_compilation_that_fails_keeps_the_folder_and_the_commit() {
+        let forge = two_rows();
+        let store = Memory::with_folders(&[(A, CAVITY), (B, CAVITY)]).holding(&["old.pdf"]);
+        let mut build = Fake::new();
+        build.failing.push(A);
+        let summary = run(&forge, &store, &mut build, &changed(&[A, B]), false).unwrap();
+        assert_eq!(summary.failed, 1);
+        // The other project is published; the failed one leaves its folder alone.
+        assert_eq!(build.compiled, [A, B]);
+        let deletes = store
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("delete"))
+            .count();
+        assert_eq!(deletes, 1);
+        assert_eq!(forge.tracking().last_published.as_deref(), None);
+        let report = forge.report().unwrap();
+        assert!(report.contains("compile fails"), "{report}");
+        assert!(report.contains("error: no such file"), "{report}");
+        assert!(report.contains("does not move"), "{report}");
+    }
+
+    #[test]
+    fn a_failed_deposit_deletes_nothing() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let mut store = Memory::with_folders(&[(A, CAVITY)]).holding(&["old.pdf"]);
+        store.fail_deposit.insert("cave.lox", 503);
+        let mut build = Fake::new();
+        let summary = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        assert_eq!(summary.failed, 1);
+        assert!(store.calls().iter().all(|call| !call.starts_with("delete")));
+        assert_eq!(forge.tracking().last_published.as_deref(), None);
+    }
+
+    #[test]
+    fn an_interrupted_pass_is_played_again_without_duplicates() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let mut store = Memory::with_folders(&[(A, CAVITY)]).holding(&["old.pdf"]);
+        store.fail_deposit.insert("cave.lox", 503);
+        let mut build = Fake::new();
+        let first = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        assert_eq!(first.failed, 1);
+        // The folder holds the old document and the one that the first pass deposited.
+        assert_eq!(store.documents.borrow().len(), 2);
+        // ngkarst is back: the commit did not move, so the next pass publishes the project again.
+        store.fail_deposit.clear();
+        let options = Options {
+            all: true,
+            changed: Vec::new(),
+            renames: Vec::new(),
+        };
+        let second = run(&forge, &store, &mut build, &options, false).unwrap();
+        assert_eq!(second.failed, 0);
+        let mut titles: Vec<String> = store
+            .documents
+            .borrow()
+            .iter()
+            .map(|document| document.title.clone())
+            .collect();
+        titles.sort();
+        assert_eq!(titles, ["A.3d", "cave.lox", "plan.pdf"]);
+        assert_eq!(forge.tracking().last_published.as_deref(), Some(HEAD));
+    }
+
+    #[test]
+    fn an_output_that_ngkarst_refuses_is_discarded_and_cited() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let mut store = Memory::with_folders(&[(A, CAVITY)]).holding(&["old.pdf"]);
+        store.fail_deposit.insert("cave.lox", 415);
+        let mut build = Fake::new();
+        let summary = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        assert_eq!(summary.failed, 0);
+        assert!(store.calls().contains(&"delete old-old.pdf".to_owned()));
+        assert!(
+            forge
+                .report()
+                .unwrap()
+                .contains("discarded: `cave.lox` (refused by ngkarst)")
+        );
+        assert_eq!(forge.tracking().last_published.as_deref(), Some(HEAD));
+    }
+
+    #[test]
+    fn a_folder_on_another_cavity_or_missing_is_an_error_of_the_project() {
+        let forge = two_rows();
+        let store = Memory::with_folders(&[(A, OTHER)]);
+        let mut build = Fake::new();
+        let summary = run(&forge, &store, &mut build, &changed(&[A, B]), false).unwrap();
+        assert_eq!(summary.failed, 2);
+        assert_eq!(build.compiled.len(), 0);
+        assert_eq!(store.calls().len(), 0);
+        let report = forge.report().unwrap();
+        assert!(report.contains("another cavity"), "{report}");
+        assert!(report.contains("no folder"), "{report}");
+    }
+
+    #[test]
+    fn a_dry_run_compiles_and_writes_nothing() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let store = Memory::with_folders(&[(A, CAVITY)]).holding(&["old.pdf"]);
+        let mut build = Fake::new();
+        let summary = run(&forge, &store, &mut build, &changed(&[A]), true).unwrap();
+        assert_eq!(build.compiled, [A]);
+        assert_eq!(store.calls().len(), 0);
+        assert_eq!(*forge.writes.borrow(), 0);
+        assert!(
+            summary.lines[0].contains("would deposit 3"),
+            "{:?}",
+            summary.lines
+        );
+        assert!(summary.lines[0].contains("delete 1"), "{:?}", summary.lines);
+    }
+
+    #[test]
+    fn the_commit_moves_when_no_project_is_touched() {
+        let forge = two_rows();
+        let store = Memory::with_folders(&[(A, CAVITY), (B, CAVITY)]).holding(&["old.pdf"]);
+        let mut build = Fake::new();
+        let summary = run(&forge, &store, &mut build, &changed(&["README.md"]), false).unwrap();
+        assert_eq!(summary.processed, 0);
+        assert!(summary.advanced);
+        assert!(forge.report().is_none());
+        assert_eq!(forge.tracking().last_published.as_deref(), Some(HEAD));
+    }
+
+    #[test]
+    fn without_a_tracking_issue_the_pass_stops() {
+        let forge = Forges::default();
+        let store = Memory::default();
+        let mut build = Fake::new();
+        let error = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap_err();
+        assert!(matches!(error, crate::Error::NoTrackingIssue));
+    }
+
+    #[test]
+    fn the_report_comment_is_rewritten_not_repeated() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let store = Memory::with_folders(&[(A, CAVITY)]);
+        let mut build = Fake::new();
+        run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        assert_eq!(forge.comments.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_headline_names_the_cause_and_the_block_stays_in_its_list_item() {
+        let log = "Therion fails on the project copy:\nreading\ntherion: error -- no file\nend";
+        assert_eq!(super::headline(log), "therion: error -- no file");
+        assert_eq!(super::headline("a\nb\n"), "b");
+        let block = super::fenced("one\ntwo ``` three");
+        assert_eq!(block, "\n  ````\n  one\n  two ''' three\n  ````\n");
+    }
+
+    #[test]
+    fn a_pass_where_every_output_is_discarded_fails_and_keeps_the_folder() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let mut store = Memory::with_folders(&[(A, CAVITY)]).holding(&["old.pdf"]);
+        for name in ["plan.pdf", "cave.lox", "A.3d"] {
+            store.fail_deposit.insert(name, 415);
+        }
+        let mut build = Fake::new();
+        let summary = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        assert_eq!(summary.failed, 1);
+        assert!(
+            summary.lines[0].contains("nothing to deposit"),
+            "{:?}",
+            summary.lines
+        );
+        assert_eq!(store.documents.borrow().len(), 1);
+        assert_eq!(forge.tracking().last_published, None);
+    }
+
+    #[test]
+    fn a_deletion_that_fails_fails_the_project() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let mut store = Memory::with_folders(&[(A, CAVITY)]).holding(&["old.pdf"]);
+        store.fail_delete = true;
+        let mut build = Fake::new();
+        let summary = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        assert_eq!(summary.failed, 1);
+        assert!(
+            summary.lines[0].contains("cannot delete"),
+            "{:?}",
+            summary.lines
+        );
+        assert_eq!(forge.tracking().last_published, None);
+    }
+
+    #[test]
+    fn the_rows_of_projects_that_left_git_keep_their_state() {
+        // `zone/Z/thconfig` is no project any more: only `link-update` marks or deletes it.
+        let forge = Forges::with_rows(&[
+            (A, Some(CAVITY), false, "ok"),
+            (
+                "zone/Z/thconfig",
+                Some(CAVITY),
+                false,
+                "error: delete failed",
+            ),
+        ]);
+        let store = Memory::with_folders(&[(A, CAVITY)]);
+        let mut build = Fake::new();
+        run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        let tracking = forge.tracking();
+        let row = tracking
+            .links
+            .iter()
+            .find(|link| link.thconfig == "zone/Z/thconfig")
+            .unwrap();
+        assert_eq!(row.last_run, "error: delete failed");
+        assert_eq!(tracking.last_published.as_deref(), Some(HEAD));
+    }
+
+    #[test]
+    fn a_renamed_project_that_no_row_follows_yet_holds_the_commit_back() {
+        // `link-update` did not move the row of `zone/A/thconfig` to its new path yet.
+        let forge = Forges::with_rows(&[(B, Some(CAVITY), false, "ok")]);
+        let store = Memory::with_folders(&[(B, CAVITY)]);
+        let mut build = Fake::new();
+        let options = Options {
+            all: false,
+            changed: vec![A.to_owned()],
+            renames: vec![("zone/old/thconfig".to_owned(), A.to_owned())],
+        };
+        let summary = run(&forge, &store, &mut build, &options, false).unwrap();
+        assert_eq!(summary.failed, 1);
+        assert!(summary.lines[0].contains("renamed project without a link"));
+        assert_eq!(forge.tracking().last_published, None);
+        // An ordinary project without a link is no failure.
+        let options = changed(&[A]);
+        let summary = run(&forge, &store, &mut build, &options, false).unwrap();
+        assert_eq!(summary.failed, 0);
+    }
+
+    #[test]
+    fn a_report_that_is_too_long_says_it_was_cut() {
+        let long = "x".repeat(70_000);
+        let cut = super::truncated(&long);
+        assert!(cut.ends_with("(report cut: too long)\n"));
+        assert!(cut.chars().count() < 60_100);
+        assert_eq!(super::truncated("short"), "short");
+    }
+}

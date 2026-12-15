@@ -3,12 +3,13 @@
 //! It compiles the Therion outputs of a survey repository and publishes them on ngkarst. `status`
 //! and `inspect` change nothing; `move` and `rename-survey` rewrite the repository, with a dry run
 //! and a comparison by Therion; `link-init` and `link-update` link each project to a cavity of
-//! ngkarst; the commands that publish the outputs land with issue #4. Exit codes (rule S-36): 0 on
+//! ngkarst; `therion-update` compiles the projects and publishes their outputs. Exit codes (rule S-36): 0 on
 //! success, 1 on error, 2 on a usage error.
 
 mod config;
 mod inspect;
 mod link;
+mod publish;
 mod status;
 mod transform;
 
@@ -62,6 +63,12 @@ enum Command {
     LinkInit(link::run::Options),
     /// Bring the folders of ngkarst in line with the tracking issue.
     LinkUpdate(link::run::UpdateArgs),
+    /// Compile the linked projects that the commits touched, and publish their outputs in their
+    /// folders of ngkarst.
+    TherionUpdate(publish::run::UpdateArgs),
+    /// Compile the projects that a pull request touches, check the versioned `.xvi` files, and
+    /// keep one report in a comment of the pull request. Fails if a check fails.
+    CheckPr(publish::run::CheckArgs),
     /// Rename a survey, and fix every reference that goes through it.
     RenameSurvey {
         /// The full name of the survey, innermost first: `b.part.cave`.
@@ -96,6 +103,10 @@ pub(crate) enum Error {
     NoTrackingIssue,
     #[error("{0} rows ended in an error")]
     Links(usize),
+    #[error("{0} projects failed")]
+    Publish(usize),
+    #[error("{0} projects fail their check")]
+    Check(usize),
     #[error("{0}")]
     Git(String),
     #[error("the centreline changes: nothing written")]
@@ -121,6 +132,8 @@ fn main() -> ExitCode {
         ),
         Command::LinkInit(options) => link::run::init(&options, &mut std::io::stdout().lock()),
         Command::LinkUpdate(args) => link::run::update(&args, &mut std::io::stdout().lock()),
+        Command::TherionUpdate(args) => publish::run::update(&args, &mut std::io::stdout().lock()),
+        Command::CheckPr(args) => publish::run::check(&args, &mut std::io::stdout().lock()),
         Command::RenameSurvey {
             survey,
             name,
