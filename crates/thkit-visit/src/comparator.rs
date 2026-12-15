@@ -75,7 +75,7 @@ pub enum CompareError {
     Therion {
         /// `before` or `after`.
         side: &'static str,
-        /// The end of its log.
+        /// The first error of MetaPost or TeX in its log, if any, and the end of the log.
         log: String,
     },
 }
@@ -365,9 +365,10 @@ pub(crate) fn run_envelope(
     }
     let console = run.console;
     let log = std::fs::read_to_string(local.join("therion.log")).unwrap_or(console);
-    let lines: Vec<&str> = log.lines().collect();
-    let tail = lines[lines.len().saturating_sub(20)..].join("\n");
-    Err(CompareError::Therion { side, log: tail })
+    Err(CompareError::Therion {
+        side,
+        log: crate::failure::failure_log(&log),
+    })
 }
 
 /// What Therion 6.4.1 writes when a model cannot be exported for lack of a coordinate system

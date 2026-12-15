@@ -52,8 +52,17 @@ Vocabulaire :
 - **P-08** L'outil relève les sorties : les fichiers de la copie que Therion a créés ou changés
   pendant la compilation. Il garde aussi le journal de Therion (`therion.log`).
 - **P-09** Une compilation **échoue** si Therion rend un code d'erreur, si le délai est dépassé, ou
-  si le modèle `.3d` n'existe pas à la fin. Le texte de l'erreur est la première ligne d'erreur du
-  journal, sinon la dernière ligne du journal.
+  si le modèle `.3d` n'existe pas à la fin. Le texte de l'erreur donne d'abord la première erreur
+  de MetaPost ou de TeX du journal, s'il en porte une, puis les 20 dernières lignes du journal. Le
+  journal est le `therion.log` de la copie, sinon la sortie de Therion. Une erreur de MetaPost ou
+  de TeX est une ligne qui commence par `! `. Sa première erreur est cette ligne et les lignes de
+  contexte qui la suivent, jusqu'à la première ligne vide, dix lignes au plus de 200 caractères
+  au plus. Une ligne `6 MetaPost errors, the first one:` la précède : elle dit le nombre des
+  erreurs, et `TeX` remplace `MetaPost` quand la première erreur est dans la section de pdfTeX du
+  journal. La seule ligne `therion: error -- metapost exit code -- 512` ne dit rien de la cause.
+  La ligne qui résume l'échec (la sortie de la commande, l'en-tête du rapport) est alors la ligne
+  `! …` de la première erreur ; sans erreur de ce genre, c'est la première ligne qui porte `error`,
+  sinon la dernière ligne du journal.
 
 ## Dépôt des sorties
 
@@ -98,9 +107,10 @@ Vocabulaire :
   traite un projet. Le rapport dit, par projet :
   - `published <n> documents, deleted <m> previous`, suivi de `discarded:` et des sorties
     écartées avec leur raison (P-11) ;
-  - `compile fails` ou `publish fails`, suivis d'un extrait du journal : les 8 premières lignes
-    qui portent `error`, sinon les 8 dernières lignes, de 200 caractères au plus, dans un bloc de
-    code ;
+  - `compile fails` ou `publish fails`, suivis d'un extrait du journal, dans un bloc de code :
+    la première erreur de MetaPost ou de TeX avec son contexte (P-09), puis les 8 premières lignes
+    qui portent `error`, sinon, s'il n'y a pas d'erreur de MetaPost ni de TeX, les 8 dernières
+    lignes. Chaque ligne a 200 caractères au plus ;
   - `no folder for this project` ou `the folder is on another cavity` : `link-update` règle la
     ligne (L-22).
 

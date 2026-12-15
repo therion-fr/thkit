@@ -62,6 +62,24 @@ their path in their name, with `_` for `/`.
 works on a project. For each project it says what it published, what it discarded, or why it
 failed, with an extract of the Therion log. The `Last run` column of the table does not change.
 
+When MetaPost or TeX writes an error (a line that starts with `! `), the extract starts with the
+first one, with its context, and says how many errors the log holds:
+
+~~~~text
+- `zone-2/FLT12/cavite.thconfig`: compile fails
+  ````
+  6 MetaPost errors, the first one:
+  ! Unknown relation will be considered false.
+  <to be read again>
+                     :
+  <for((0.63,0.75,0,0))> ...)*vs;else:if.prevpos>=0:
+  therion: error -- metapost exit code -- 512
+  ````
+~~~~
+
+The line `therion: error -- metapost exit code -- 512` only says that MetaPost failed. The block
+above it says why.
+
 The last commit published moves only if every touched project is published. If one fails, the
 other projects are published, the command exits with the code 1, and the next pass tries again.
 This commit is its own line in the tracking issue (`Last published commit:`, or `Dernier commit

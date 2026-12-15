@@ -289,6 +289,26 @@ mod tests {
     }
 
     #[test]
+    fn a_metapost_error_leads_the_message() {
+        let tree = project();
+        let work = TempTree::new("compile-metapost", &[]);
+        let corpus = corpus(&tree);
+        let therion = fake(
+            work.root(),
+            "printf '! Boom.\\nl.1 draw\\n\\ntherion: error -- metapost exit code -- 512\\n' \
+             > therion.log; exit 1",
+        );
+        let mut compiler = Compiler::new(&corpus, &therion, &work.root().join("w"));
+        let error = compiler.compile(&tree.path("a/thconfig")).unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.contains("1 MetaPost error, the first one:\n! Boom.\nl.1 draw\n"),
+            "{text}"
+        );
+        assert!(text.ends_with("metapost exit code -- 512"), "{text}");
+    }
+
+    #[test]
     fn a_run_without_the_model_fails() {
         let tree = project();
         let work = TempTree::new("compile-nomodel", &[]);

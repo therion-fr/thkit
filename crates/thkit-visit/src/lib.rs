@@ -9,6 +9,7 @@
 //! - [`rename`]: rename a survey, with the references that go through it.
 //! - [`comparator`]: compile a project with Therion before and after a batch, and compare.
 //! - [`compile`]: compile a project for its publication, and list the files that Therion wrote.
+//! - [`failure`]: the text of a failed Therion run, with the first error of MetaPost.
 //!
 //! A visitor that counts the `equate` commands (the example of the developer guide,
 //! `docs/book/src/developpeur/visiteurs.md`):
@@ -42,6 +43,7 @@ pub mod compile;
 pub mod corpus;
 pub mod edit;
 pub mod entrances;
+pub mod failure;
 pub mod inventory;
 pub mod relocate;
 pub mod rename;
@@ -53,6 +55,7 @@ pub use compile::{Compiled, Compiler, MODEL, Output};
 pub use corpus::{Corpus, CorpusError, CorpusFile};
 pub use edit::{Batch, ChangedLine, Edit, EditError, Move, Plan, PlannedFile, quote};
 pub use entrances::{Exporter, ProjectEntrance};
+pub use failure::{MetaPostErrors, failure_log, metapost_errors, summary_line};
 pub use inventory::{Inventory, Object, ObjectKind};
 pub use relocate::{TransformError, move_file};
 pub use rename::{rename_survey, rename_survey_names};

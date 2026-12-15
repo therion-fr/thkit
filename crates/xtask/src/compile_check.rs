@@ -101,12 +101,9 @@ pub(crate) fn run(options: &Options) -> Result<String, String> {
             Err(error) => {
                 failures += 1;
                 let text = error.to_string();
-                // The first line that names an error, else the last line of the log.
-                let line = text
-                    .lines()
-                    .find(|line| line.to_ascii_lowercase().contains("error"))
-                    .or_else(|| text.lines().last())
-                    .unwrap_or_default();
+                // The first error of MetaPost, else the first line that names an error, else the
+                // last line of the log.
+                let line = thkit_visit::summary_line(&text);
                 let _ = writeln!(report, "FAIL  {shown}: {}", line.trim());
             }
         }

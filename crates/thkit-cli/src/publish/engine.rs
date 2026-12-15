@@ -105,35 +105,42 @@ pub(crate) fn code_safe(text: &str) -> String {
     text.replace(['`', '\n', '\r'], " ")
 }
 
-/// A short extract of a log: the lines that name an error, else the last lines (rule P-16).
+/// A short extract of a log (rule P-16): the first error of MetaPost with its context, if the log
+/// holds one, then the lines that name an error, else the last lines. Each line has 200
+/// characters at most.
 pub(crate) fn excerpt(log: &str) -> String {
     let lines: Vec<&str> = log.lines().filter(|line| !line.trim().is_empty()).collect();
+    let metapost = thkit_visit::metapost_errors(log);
+    let header = metapost.as_ref().map(thkit_visit::MetaPostErrors::header);
+    let block = metapost.map_or_else(Vec::new, |errors| errors.first);
+    // The block and its header are in `lines` too: they do not count twice.
     let errors: Vec<&str> = lines
         .iter()
         .copied()
         .filter(|line| line.to_ascii_lowercase().contains("error"))
+        .filter(|line| header.as_deref() != Some(*line) && !block.iter().any(|b| b == line))
         .take(8)
         .collect();
-    let chosen: Vec<&str> = if errors.is_empty() {
+    let chosen: Vec<&str> = if errors.is_empty() && block.is_empty() {
         lines[lines.len().saturating_sub(8)..].to_vec()
     } else {
         errors
     };
-    chosen
+    let cut = |line: &str| line.chars().take(200).collect::<String>();
+    header
         .iter()
-        .map(|line| line.chars().take(200).collect::<String>())
+        .map(String::as_str)
+        .chain(block.iter().map(String::as_str))
+        .chain(chosen.iter().copied())
+        .map(cut)
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-/// The line that tells what failed: the first line that names an error, else the last line.
+/// The line that tells what failed: the line `! …` of the first error of MetaPost if the log
+/// holds one, else the first line that names an error, else the last line.
 pub(crate) fn headline(log: &str) -> String {
-    let lines: Vec<&str> = log.lines().filter(|line| !line.trim().is_empty()).collect();
-    lines
-        .iter()
-        .find(|line| line.to_ascii_lowercase().contains("error"))
-        .or_else(|| lines.last())
-        .map_or_else(String::new, |line| line.chars().take(200).collect())
+    thkit_visit::summary_line(log)
 }
 
 /// A block of code that its content cannot close, inside a list item: each line has the
@@ -866,6 +873,39 @@ mod tests {
         assert_eq!(super::headline("a\nb\n"), "b");
         let block = super::fenced("one\ntwo ``` three");
         assert_eq!(block, "\n  ````\n  one\n  two ''' three\n  ````\n");
+    }
+
+    #[test]
+    fn the_first_error_of_metapost_leads_the_excerpt_and_the_headline() {
+        let log = "Therion fails on the after copy:\n6 MetaPost errors, the first one:\n\
+            ! Unknown relation will be considered false.\n<to be read again> \n   :\n\
+            l.7014 ...n,(0.0))(\"\")\n\n(./mptextmp.mp) [16] )\n\
+            therion: error -- metapost exit code -- 512";
+        assert_eq!(
+            super::headline(log),
+            "! Unknown relation will be considered false."
+        );
+        let excerpt = super::excerpt(log);
+        let lines: Vec<&str> = excerpt.lines().collect();
+        assert_eq!(lines[0], "6 MetaPost errors, the first one:");
+        assert_eq!(lines[1], "! Unknown relation will be considered false.");
+        assert_eq!(lines[4], "l.7014 ...n,(0.0))(\"\")");
+        assert_eq!(lines[5], "therion: error -- metapost exit code -- 512");
+        assert_eq!(lines.len(), 6, "{excerpt}");
+    }
+
+    #[test]
+    fn a_metapost_block_cannot_leave_its_code_block() {
+        // The log of a project is not trusted: it tries to close the fence and to write Markdown.
+        let log = "! ````\n```` \n@admin [x](https://evil.example)\n\nend";
+        let report = super::fenced(&super::excerpt(log));
+        assert_eq!(report.matches("````").count(), 2, "{report}");
+        assert!(
+            report
+                .lines()
+                .all(|line| line.is_empty() || line.starts_with("  ")),
+            "{report}"
+        );
     }
 
     #[test]

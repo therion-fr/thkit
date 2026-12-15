@@ -68,7 +68,8 @@ Vocabulaire :
 - **L-09** Une compilation qui échoue (code de sortie non nul, délai dépassé, ou code 0 sans modèle
   et sans l'avertissement de L-08) donne à la ligne le dernier passage `therion fails`. Elle
   n'arrête pas le passage des autres projets. Après un échec, les entrées manquent : le projet ne
-  reçoit jamais de lien automatique, il reste en proposition.
+  reçoit jamais de lien automatique, il reste en proposition. Le message de l'échec cite la première
+  erreur de MetaPost ou de TeX du journal, avec son contexte (P-09 de `spec-publication.md`).
 
 ## Décision de `link-init`
 
