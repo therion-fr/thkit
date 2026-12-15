@@ -9,6 +9,15 @@ the cavity: it is locked, and it receives the outputs of Therion.
 
 Both commands need the environment of the CI: `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY`,
 `GITEA_TOKEN`, `NGKARST_TOKEN`, and the address of ngkarst in `NGKARST_URL` or in `.thkit.toml`.
+
+Make `GITEA_TOKEN` the token of a service account of its own, with the scopes `write:issue` and
+`read:user`, and give the account write access to the repository. Gitea refuses a secret whose
+name starts with `GITEA_`: store the token as `THKIT_GITEA_TOKEN`, and pass it to the job as
+`GITEA_TOKEN` (the examples in [Publish](publish.md) do). thkit reads only the tracking issue that
+this account wrote. An issue with the same marker from another account is ignored, so nobody else
+can steer `link-update`. If a person wrote the issue before, close it: the first run of
+`link-init` creates a new one.
+
 An address from `.thkit.toml` is accepted in two cases only: it uses `https` and its host is in
 `NGKARST_TRUSTED_HOSTS` (names split by commas, set in the CI and never in the repository), or it
 uses `http` on the loopback address. A pull request can change this file, and the token must not

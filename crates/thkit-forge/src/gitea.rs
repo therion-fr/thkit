@@ -43,6 +43,8 @@ struct GiteaIssue {
     updated_at: String,
     #[serde(default)]
     pull_request: Option<serde_json::Value>,
+    #[serde(default)]
+    user: Option<GiteaUser>,
 }
 
 impl From<GiteaIssue> for Issue {
@@ -209,6 +211,31 @@ impl Gitea {
         .map(Issue::from)
     }
 
+    /// The login of the account that owns the token.
+    ///
+    /// A token with the scope `write:issue` alone cannot read it: the error says which scope to
+    /// add.
+    fn current_login(&self) -> Result<String, Error> {
+        match self.call::<GiteaUser>("GET", "/user", None) {
+            Ok(user) => Ok(user.login),
+            Err(Error::Api {
+                method,
+                path,
+                status: status @ 403,
+                message,
+            }) => Err(Error::Api {
+                method,
+                path,
+                status,
+                message: format!(
+                    "{message} (the token needs the scope read:user: the tracking issue counts \
+                     only if the account of the token wrote it)"
+                ),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
     fn repo_path(&self, rest: &str) -> String {
         format!("/repos/{}{rest}", self.repository)
     }
@@ -221,6 +248,10 @@ impl Forge for Gitea {
     }
 
     fn find_open_issue(&self, marker: &str) -> Result<Option<Issue>, Error> {
+        // Anyone who can open an issue can copy the marker and a valid table into it, and
+        // `link-update` would act on it with the rights of the ngkarst token. Only an issue
+        // that the account of the token wrote counts.
+        let login = self.current_login()?;
         let mut found: Option<GiteaIssue> = None;
         for page in 1_u32.. {
             let path = self.repo_path(&format!(
@@ -231,7 +262,12 @@ impl Forge for Gitea {
             // (`MAX_RESPONSE_ITEMS`), so a short page is not the last one.
             let last = issues.is_empty();
             for issue in issues {
+                let mine = issue
+                    .user
+                    .as_ref()
+                    .is_some_and(|user| user.login.eq_ignore_ascii_case(&login));
                 if issue.pull_request.is_none()
+                    && mine
                     && issue.body.contains(marker)
                     && found.as_ref().is_none_or(|best| issue.number < best.number)
                 {
@@ -352,7 +388,8 @@ mod tests {
         serde_json::json!({
             "number": number, "title": format!("issue {number}"), "body": body,
             "html_url": format!("https://forge/o/r/issues/{number}"),
-            "updated_at": "2026-12-14T10:00:00+01:00", "state": "open"
+            "updated_at": "2026-12-14T10:00:00+01:00", "state": "open",
+            "user": {"login": "Bot"}
         })
         .to_string()
     }
@@ -385,6 +422,7 @@ mod tests {
             "updated_at": "t", "pull_request": {"merged": false}
         });
         let server = MockServer::start(vec![
+            Reply::json(200, r#"{"login": "bot"}"#),
             Reply::json(200, &format!("[{}]", first.join(","))),
             Reply::json(
                 200,
@@ -402,11 +440,42 @@ mod tests {
             .unwrap();
         assert_eq!(issue.number, 4);
         let requests = server.finish();
-        assert_eq!(requests.len(), 3);
+        assert_eq!(requests.len(), 4);
+        assert_eq!(requests[0].target, "/api/v1/user");
         assert_eq!(
-            requests[1].target,
+            requests[2].target,
             "/api/v1/repos/o/r/issues?state=open&type=issues&limit=50&page=2"
         );
+    }
+
+    #[test]
+    fn ignores_an_issue_that_another_account_wrote() {
+        let forged = serde_json::json!({
+            "number": 2, "title": "forged", "body": "<!-- m -->", "html_url": "u",
+            "updated_at": "t", "user": {"login": "intruder"}
+        });
+        let server = MockServer::start(vec![
+            Reply::json(200, r#"{"login": "bot"}"#),
+            Reply::json(200, &format!("[{forged},{}]", issue_json(7, "<!-- m -->"))),
+            Reply::json(200, "[]"),
+        ]);
+        let issue = gitea(&server)
+            .find_open_issue("<!-- m -->")
+            .unwrap()
+            .unwrap();
+        assert_eq!(issue.number, 7);
+        assert_eq!(server.finish().len(), 3);
+    }
+
+    #[test]
+    fn says_which_scope_a_token_lacks() {
+        let server = MockServer::start(vec![Reply::json(
+            403,
+            r#"{"message":"token does not have at least one of required scope(s)"}"#,
+        )]);
+        let error = gitea(&server).find_open_issue("<!-- m -->").unwrap_err();
+        assert!(error.to_string().contains("read:user"), "{error}");
+        assert_eq!(server.finish().len(), 1);
     }
 
     #[test]

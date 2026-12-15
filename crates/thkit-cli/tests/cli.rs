@@ -120,6 +120,9 @@ fn status_lists_projects_files_exports_and_missing_inclusions() {
     assert!(!stdout.contains("old/thconfig"), "{stdout}");
 }
 
+/// The answer of `GET /user`: the account of the token, which wrote the tracking issues.
+const BOT: &str = r#"{"login": "bot"}"#;
+
 #[test]
 fn status_reads_the_tracking_issue_without_changing_it() {
     use thkit_testkit::http::{MockServer, Reply};
@@ -129,9 +132,10 @@ fn status_reads_the_tracking_issue_without_changing_it() {
                 \n## Proposals\n\n## State\n\nLast processed commit: none\n";
     let issue = serde_json::json!([{
         "number": 12, "title": "thkit", "body": body,
-        "html_url": "https://forge/o/r/issues/12", "updated_at": "t"
+        "html_url": "https://forge/o/r/issues/12", "updated_at": "t", "user": {"login": "bot"}
     }]);
     let server = MockServer::start(vec![
+        Reply::json(200, BOT),
         Reply::json(200, &issue.to_string()),
         Reply::json(200, "[]"),
     ]);
@@ -163,9 +167,10 @@ fn status_stops_on_a_broken_tracking_issue() {
     let survey = Survey::new("broken", SURVEY);
     let issue = serde_json::json!([{
         "number": 3, "title": "thkit", "body": "<!-- thkit:tracking-issue v1 -->\n## Links\n\n| x |\n",
-        "html_url": "https://forge/o/r/issues/3", "updated_at": "t"
+        "html_url": "https://forge/o/r/issues/3", "updated_at": "t", "user": {"login": "bot"}
     }]);
     let server = MockServer::start(vec![
+        Reply::json(200, BOT),
         Reply::json(200, &issue.to_string()),
         Reply::json(200, "[]"),
     ]);
@@ -254,7 +259,12 @@ fn link_init_dry_run_reports_and_writes_nothing() {
     use thkit_testkit::http::{MockServer, Reply};
     let survey = Survey::new("link-dry", SURVEY);
     // The issue is read twice: for the renames, then for the pass.
-    let forge = MockServer::start(vec![Reply::json(200, "[]"), Reply::json(200, "[]")]);
+    let forge = MockServer::start(vec![
+        Reply::json(200, BOT),
+        Reply::json(200, "[]"),
+        Reply::json(200, BOT),
+        Reply::json(200, "[]"),
+    ]);
     let ngkarst = MockServer::start(vec![
         Reply::json(200, CAVITIES),
         Reply::json(200, NO_ENTRANCE),
@@ -292,8 +302,11 @@ fn link_init_writes_the_issue_and_the_folder_then_link_update_has_nothing_to_do(
         "html_url": "https://forge/o/r/issues/7", "updated_at": "t"
     });
     let forge = MockServer::start(vec![
+        Reply::json(200, BOT),
         Reply::json(200, "[]"),
+        Reply::json(200, BOT),
         Reply::json(200, "[]"),
+        Reply::json(200, BOT),
         Reply::json(200, "[]"),
         Reply::json(201, &created.to_string()),
     ]);
@@ -306,8 +319,8 @@ fn link_init_writes_the_issue_and_the_folder_then_link_update_has_nothing_to_do(
     let output = link(&survey, "link-init", &[], forge.url(), ngkarst.url());
     assert!(output.status.success(), "{}", text(&output.stderr));
     let forge_requests = forge.finish();
-    assert_eq!(forge_requests[3].method, "POST");
-    let body: serde_json::Value = serde_json::from_str(&forge_requests[3].body).unwrap();
+    assert_eq!(forge_requests[6].method, "POST");
+    let body: serde_json::Value = serde_json::from_str(&forge_requests[6].body).unwrap();
     let issue = body["body"].as_str().unwrap();
     assert!(
         issue.contains(
@@ -325,11 +338,12 @@ fn link_init_writes_the_issue_and_the_folder_then_link_update_has_nothing_to_do(
     // The issue now says the link is in line: `link-update` reads and writes nothing.
     let existing = serde_json::json!([{
         "number": 7, "title": "thkit", "body": issue,
-        "html_url": "https://forge/o/r/issues/7", "updated_at": "t"
+        "html_url": "https://forge/o/r/issues/7", "updated_at": "t", "user": {"login": "bot"}
     }]);
     // Three reads of the issue, each of two pages: the second page is empty.
     let page = |_: usize| {
         [
+            Reply::json(200, BOT),
             Reply::json(200, &existing.to_string()),
             Reply::json(200, "[]"),
         ]

@@ -124,7 +124,7 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
   | `NGKARST_TOKEN` | jeton d'API `ngk_…` ; jamais écrit dans un journal ni un message |
   | `GITHUB_SERVER_URL` | adresse de la forge, posée par Gitea Actions |
   | `GITHUB_REPOSITORY` | dépôt `propriétaire/nom`, posé par Gitea Actions |
-  | `GITEA_TOKEN` | jeton de la forge ; le workflow le passe depuis `secrets.GITEA_TOKEN` |
+  | `GITEA_TOKEN` | jeton de la forge ; le workflow le passe depuis un secret : Gitea refuse un secret nommé `GITEA_…`, le guide l'appelle `THKIT_GITEA_TOKEN` |
 
   Une PR peut changer `.thkit.toml`, qui est versionné. L'outil n'accepte donc l'adresse de
   `ngkarst.url` en `https` si son hôte figure dans `NGKARST_TRUSTED_HOSTS`, ou en `http` sur la
@@ -153,9 +153,14 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
 
 ## Issue de suivi
 
-- **S-27** L'issue de suivi est l'issue ouverte dont la description contient le marqueur
-  `<!-- thkit:tracking-issue v1 -->`. Le titre est « thkit: links between Therion projects and
-  ngkarst ». Le texte est en anglais, comme la sortie de la ligne de commande.
+- **S-27** L'issue de suivi est l'issue ouverte, écrite par le compte du jeton `GITEA_TOKEN`, dont
+  la description contient le marqueur `<!-- thkit:tracking-issue v1 -->`. Le compte se lit par `GET
+  /api/v1/user`. Une issue d'un autre compte est ignorée : quiconque ouvre une issue peut copier le
+  marqueur et une table valide, et `link-update` agirait avec les droits du jeton ngkarst. Sans le
+  scope `read:user`, l'outil s'arrête et le dit. S'il y a plusieurs issues du compte, la plus
+  ancienne l'emporte. Le jeton a les scopes `write:issue` et `read:user`, et son compte a le droit
+  d'écriture sur le dépôt. Le titre est « thkit: links between Therion projects and ngkarst ». Le
+  texte est en anglais, comme la sortie de la ligne de commande.
 - **S-28** Après le marqueur viennent trois sections, dans cet ordre :
 
   ```markdown

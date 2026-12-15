@@ -115,7 +115,7 @@ jobs:
         username: ${{ secrets.REGISTRY_USER }}
         password: ${{ secrets.REGISTRY_TOKEN }}
     env:
-      GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+      GITEA_TOKEN: ${{ secrets.THKIT_GITEA_TOKEN }}
       NGKARST_TOKEN: ${{ secrets.NGKARST_TOKEN }}
       NGKARST_URL: ${{ vars.NGKARST_URL }}
     steps:
@@ -148,7 +148,7 @@ jobs:
         username: ${{ secrets.REGISTRY_USER }}
         password: ${{ secrets.REGISTRY_TOKEN }}
     env:
-      GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+      GITEA_TOKEN: ${{ secrets.THKIT_GITEA_TOKEN }}
       NGKARST_TOKEN: ${{ secrets.NGKARST_TOKEN }}
       NGKARST_URL: ${{ vars.NGKARST_URL }}
     steps:
@@ -173,7 +173,7 @@ jobs:
         username: ${{ secrets.REGISTRY_USER }}
         password: ${{ secrets.REGISTRY_TOKEN }}
     env:
-      GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+      GITEA_TOKEN: ${{ secrets.THKIT_GITEA_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
