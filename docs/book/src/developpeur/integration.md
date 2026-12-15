@@ -1,9 +1,9 @@
 # Tests d'intégration locaux
 
-Trois tâches `cargo xtask` contrôlent thkit sur des dépôts de topographies, contre Therion et
-contre la forge. Elles ne tournent pas dans la CI : elles lisent des dépôts de topographies et
-écrivent sur la forge. Les lancer à la main avant de fusionner un changement du parseur ou de
-l'issue de suivi.
+Trois tâches `cargo xtask` et une procédure à la main contrôlent thkit sur des dépôts de
+topographies, contre Therion, contre la forge et contre ngkarst. Elles ne tournent pas dans la CI :
+elles lisent des dépôts de topographies et écrivent sur la forge. Les lancer à la main avant de
+fusionner un changement du parseur, de l'issue de suivi ou des liens.
 
 ## Parseur sur un dépôt : `parse-check`
 
@@ -60,3 +60,28 @@ GITEA_TOKEN=<jeton> cargo xtask tracking-trial CDS74/thkit-essai
 
 Le jeton doit pouvoir écrire les issues du dépôt (portée `write:issue`). Si le dépôt a déjà une
 issue de suivi ouverte, la tâche s'arrête : la fermer d'abord.
+
+## Liens contre ngkarst : `link-init --dry-run`
+
+Cette procédure vérifie les liens sur les dépôts du SCASSE, contre une instance de test de ngkarst.
+Elle n'a pas de tâche `xtask` : elle lance l'outil lui-même. Elle écrit sur la forge et sur ngkarst
+sauf avec `--dry-run`, donc commencer par `--dry-run`.
+
+```sh
+just image
+export GITHUB_SERVER_URL=https://archive.cds74.org GITHUB_REPOSITORY=<propriétaire>/<dépôt d'essai>
+export GITEA_TOKEN=… NGKARST_URL=https://<instance de test> NGKARST_TOKEN=ngk_…
+cargo run -p thkit-cli -- link-init --repo ~/src/archive.cds74.org/SCASSE/sous-dine \
+  --docker-image thkit:local --dry-run
+```
+
+Relire le rapport avec le développeur : compter les liens sûrs, les attentes et les erreurs. Pour le
+contrôle complet, sur un dépôt d'essai et une preview de ngkarst :
+
+1. `link-init` crée l'issue de suivi et les dossiers des liens sûrs.
+2. Changer la cavité d'une ligne dans l'issue, puis lancer `link-update` : le dossier change de
+   cavité.
+3. Cocher « Do not publish » : `link-update` supprime le dossier.
+4. Renommer un `thconfig` avec `git mv`, commiter, lancer `link-update` : le dossier garde son
+   contenu et la ligne garde son lien.
+5. Relancer `link-update` : aucune écriture.

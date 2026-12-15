@@ -10,7 +10,9 @@
 use std::path::PathBuf;
 
 use thkit_testkit::{TempTree, workspace_root};
-use thkit_visit::{Corpus, SurveyRename, Therion, Verdict, compare, move_file, rename_survey};
+use thkit_visit::{
+    Corpus, Exporter, SurveyRename, Therion, Verdict, compare, move_file, rename_survey,
+};
 
 fn therion() -> Therion {
     let choice = std::env::var("THKIT_THERION").unwrap_or_else(|_| "docker:thkit:local".into());
@@ -133,5 +135,42 @@ fn bertrand_paccot() {
     assert_eq!(
         trial(&corpus, thconfig, &batch, &renames),
         Verdict::SameCentreline
+    );
+}
+
+#[test]
+#[ignore = "runs Therion"]
+fn exports_the_entrances_in_wgs84_and_leaves_the_repository_alone() {
+    let data = "encoding utf-8\nsurvey c -title \"C\"\n  centreline\n    cs UTM31\n    \
+        fix 0 330000 5070000 500\n    data normal from to length compass clino\n    \
+        0 1 10 0 0\n    station 0 \"Entrée\" entrance\n  endcentreline\nendsurvey\n";
+    // The exports of the project are removed: the PDF would fail without a layout.
+    let config = "source c.th\nexport map -fmt pdf -o plan.pdf\n";
+    let tree = TempTree::new(
+        "entrances",
+        &[
+            ("a/c.th", data.as_bytes()),
+            ("a/thconfig", config.as_bytes()),
+        ],
+    );
+    let corpus = Corpus::load(tree.root(), &[tree.path("a/thconfig")]).unwrap();
+    let work = TempTree::new("entrances-work", &[]);
+    let therion = therion();
+    let mut exporter = Exporter::new(&corpus, &therion, work.root());
+    let entrances = exporter.entrances(&tree.path("a/thconfig")).unwrap();
+    assert_eq!(entrances.len(), 1);
+    assert_eq!(entrances[0].name, "Entrée");
+    assert!((entrances[0].longitude - 0.813_85).abs() < 1e-4);
+    assert!((entrances[0].latitude - 45.762_64).abs() < 1e-4);
+    // A second project run reuses the copy; the repository got no file.
+    assert_eq!(
+        exporter.entrances(&tree.path("a/thconfig")).unwrap().len(),
+        1
+    );
+    assert!(!tree.path("a/thkit-entrances.kml").exists());
+    assert!(!tree.path("a/thkit-entrances.thconfig").exists());
+    assert_eq!(
+        std::fs::read_to_string(tree.path("a/thconfig")).unwrap(),
+        config
     );
 }

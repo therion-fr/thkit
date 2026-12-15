@@ -13,7 +13,8 @@ pub const MARKER: &str = "<!-- thkit:tracking-issue v1 -->";
 pub const TITLE: &str = "thkit: links between Therion projects and ngkarst";
 
 const INTRODUCTION: &str = "This issue is kept by thkit. Edit the Cavity and Do not publish \
-columns, and tick the\nproposals: thkit keeps these edits. thkit rewrites the rest of this description.";
+columns: thkit keeps these edits.\nTo accept a proposal, write its cavity in the Cavity column. \
+thkit rewrites the rest of this description.";
 
 const LINKS: &str = "## Links";
 const PROPOSALS: &str = "## Proposals";
@@ -150,6 +151,12 @@ impl Tracking {
                 "the sections Links, Proposals and State are expected",
             ));
         }
+        if !reader.commit_line {
+            return Err(error(
+                lines.len().saturating_sub(1),
+                "`Last processed commit:` is expected in the section State",
+            ));
+        }
         if reader.table_lines < 2 {
             return Err(error(start, "the table of links has no header"));
         }
@@ -243,6 +250,8 @@ struct Reader {
     section: Section,
     seen: Vec<Section>,
     table_lines: usize,
+    /// `true` once the line `Last processed commit:` is read (rule S-31).
+    commit_line: bool,
 }
 
 impl Default for Reader {
@@ -252,6 +261,7 @@ impl Default for Reader {
             section: Section::Introduction,
             seen: Vec::new(),
             table_lines: 0,
+            commit_line: false,
         }
     }
 }
@@ -289,6 +299,7 @@ impl Reader {
                     .strip_prefix(LAST_COMMIT)
                     .map(str::trim)
                     .ok_or("`Last processed commit:` is expected")?;
+                self.commit_line = true;
                 self.tracking.last_commit = match value {
                     "none" => None,
                     _ => Some(
@@ -414,6 +425,10 @@ pub enum SyncError {
         "the path `{0}` holds `|`, a backtick or a line break: the tracking issue cannot hold it"
     )]
     UnsupportedPath(String),
+    /// The description that [`sync`] would write does not follow the format: the next run could
+    /// not read it.
+    #[error("the tracking issue would not be readable: {0}")]
+    Unreadable(FormatError),
     /// The description does not follow the format.
     #[error("{} ({url})", .error)]
     Format {
@@ -463,6 +478,22 @@ pub fn sync(
     found: &[(String, String)],
     commit: Option<&str>,
 ) -> Result<(Issue, Tracking, SyncAction), SyncError> {
+    sync_with(forge, found, commit, |_| {})
+}
+
+/// Like [`sync`], and `edit` changes the merged content before it is written: the commands
+/// that link and unlink projects use it to set cavities and proposals.
+///
+/// # Errors
+///
+/// [`SyncError`] if the forge fails, the description does not follow the format, or a path
+/// cannot be written in the table.
+pub fn sync_with(
+    forge: &dyn Forge,
+    found: &[(String, String)],
+    commit: Option<&str>,
+    edit: impl FnOnce(&mut Tracking),
+) -> Result<(Issue, Tracking, SyncAction), SyncError> {
     // Checked before any write: a row that `parse` cannot read would block every later run.
     if let Some((path, _)) = found
         .iter()
@@ -478,7 +509,10 @@ pub fn sync(
     if let Some(commit) = commit {
         tracking.last_commit = Some(commit.to_owned());
     }
+    edit(&mut tracking);
     let body = tracking.render();
+    // What is written must be what `parse` reads, else every later run stops on this issue.
+    Tracking::parse(&body).map_err(SyncError::Unreadable)?;
     let (issue, action) = match existing {
         None => (forge.create_issue(TITLE, &body)?, SyncAction::Created),
         Some((issue, _)) if issue.body == body => (issue, SyncAction::Unchanged),
@@ -500,8 +534,8 @@ mod tests {
 
     fn sample() -> String {
         format!(
-            "{MARKER}\nThis issue is kept by thkit. Edit the Cavity and Do not publish columns, and tick the\n\
-             proposals: thkit keeps these edits. thkit rewrites the rest of this description.\n\n## Links\n\n\
+            "{MARKER}\nThis issue is kept by thkit. Edit the Cavity and Do not publish columns: thkit keeps these edits.\n\
+             To accept a proposal, write its cavity in the Cavity column. thkit rewrites the rest of this description.\n\n## Links\n\n\
              | thconfig | Cavity | Do not publish | Last run |\n|---|---|---|---|\n\
              | `zone-5/P9/cavite.thconfig` | {UUID} | [ ] | ok |\n\
              | `zone-7/A2/thconfig` |  | [x] | new |\n\n## Proposals\n\n\
@@ -754,5 +788,45 @@ mod tests {
             assert!(error.to_string().contains("cannot hold it"), "{error}");
         }
         assert_eq!(*forge.writes.borrow(), 0);
+    }
+
+    #[test]
+    fn what_cannot_be_read_back_is_never_written() {
+        let forge = Memory::default();
+        for path in [
+            "../x/thconfig",
+            "a//b/thconfig",
+            "",
+            "/abs/thconfig",
+            "a/../b",
+        ] {
+            let error = sync(&forge, &[(path.to_owned(), "new".to_owned())], None).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("the tracking issue would not be readable"),
+                "{path}: {error}"
+            );
+        }
+        let error = sync(
+            &forge,
+            &[("c/thconfig".to_owned(), "new".to_owned())],
+            Some("main"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("commit SHA"), "{error}");
+        assert_eq!(*forge.writes.borrow(), 0);
+    }
+
+    #[test]
+    fn the_state_needs_the_last_commit_line() {
+        let body = sample().replace(
+            "Last processed commit: `05089e17f58bd5de8fa204407989558f92404647`\n",
+            "",
+        );
+        assert_eq!(
+            Tracking::parse(&body).unwrap_err().reason,
+            "`Last processed commit:` is expected in the section State"
+        );
     }
 }

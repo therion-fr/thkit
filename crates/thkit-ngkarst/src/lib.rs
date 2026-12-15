@@ -1,11 +1,15 @@
 //! Client of the REST API of ngkarst (`/api/v1`), rules S-21 to S-24 of
 //! `docs/specs/spec-outil-socle.md`.
 //!
-//! For now the client reads the cavities and the entrances. The writes on documents and folders
-//! land with issues #3 and #4.
+//! The client reads the cavities and the entrances, and manages the folders (rules L-15 to L-17 of
+//! `docs/specs/spec-liens.md`). The uploads of outputs land with issue #4.
 //!
 //! The token never leaves the `Authorization` header: [`Token`] hides it from `Debug`, and the
 //! errors carry the status, the code and the message of ngkarst, never the request.
+
+mod folders;
+
+pub use folders::Folder;
 
 use std::time::Duration;
 
@@ -23,6 +27,10 @@ pub const URL_VARIABLE: &str = "NGKARST_URL";
 
 /// Name of the variable that holds the API token.
 pub const TOKEN_VARIABLE: &str = "NGKARST_TOKEN";
+
+/// Hosts that may receive the token when the address comes from a versioned file: a list of
+/// names split by commas. The environment sets it, never the repository.
+pub const TRUSTED_HOSTS_VARIABLE: &str = "NGKARST_TRUSTED_HOSTS";
 
 /// An API token (`ngk_…`). `Debug` and `Display` never show it.
 #[derive(Clone)]
@@ -48,6 +56,14 @@ pub enum Error {
     /// No address of the instance: neither `NGKARST_URL` nor the configuration gives one.
     #[error("no ngkarst address: set NGKARST_URL or `ngkarst.url` in .thkit.toml")]
     MissingUrl,
+    /// The address of `.thkit.toml` is neither `http` on a loopback address nor `https` on a host
+    /// of `NGKARST_TRUSTED_HOSTS`. A pull request can change this versioned file: the token must
+    /// not follow it to another host or in clear text.
+    #[error(
+        "the address `{0}` of .thkit.toml must be http on the loopback address, or https with its \
+         host in NGKARST_TRUSTED_HOSTS"
+    )]
+    InsecureUrl(String),
     /// No token in `NGKARST_TOKEN`.
     #[error("no ngkarst token: set NGKARST_TOKEN")]
     MissingToken,
@@ -164,17 +180,18 @@ impl Client {
 
     /// A client from the environment: `NGKARST_URL`, else `configured_url`, and `NGKARST_TOKEN`.
     ///
+    /// The environment is trusted. `configured_url` comes from a versioned file: it must be
+    /// `http` on the loopback address, or `https` with its host in `NGKARST_TRUSTED_HOSTS`.
+    ///
     /// # Errors
     ///
-    /// [`Error::MissingUrl`] or [`Error::MissingToken`].
+    /// [`Error::MissingUrl`], [`Error::InsecureUrl`] or [`Error::MissingToken`].
     pub fn from_env(configured_url: Option<&str>) -> Result<Self, Error> {
-        let url = non_empty_variable(URL_VARIABLE)
-            .or_else(|| {
-                configured_url
-                    .filter(|url| !url.is_empty())
-                    .map(str::to_owned)
-            })
-            .ok_or(Error::MissingUrl)?;
+        let url = choose_url(
+            non_empty_variable(URL_VARIABLE),
+            configured_url,
+            &non_empty_variable(TRUSTED_HOSTS_VARIABLE).unwrap_or_default(),
+        )?;
         let token = non_empty_variable(TOKEN_VARIABLE).ok_or(Error::MissingToken)?;
         Ok(Self::new(&url, Token::new(token)))
     }
@@ -240,7 +257,7 @@ impl Client {
         let url = format!("{}{path}", self.base);
         let mut delays = self.retry_delays.iter();
         loop {
-            let result = self.get_once(&url, query);
+            let result = self.call_once(&url, &Call::Get(query));
             let retry = match &result {
                 Err(Error::Transport(_)) => true,
                 Err(Error::Api { status, .. }) => matches!(status, 429 | 502 | 503 | 504),
@@ -253,18 +270,46 @@ impl Client {
         }
     }
 
-    fn get_once(&self, url: &str, query: &[(&str, String)]) -> Result<String, Error> {
-        let mut request = self
-            .agent
-            .get(url)
-            .header("Authorization", &format!("Bearer {}", self.token.0))
-            .header("Accept", "application/json");
-        for (name, value) in query {
-            request = request.query(*name, value);
-        }
-        let mut response = request
-            .call()
-            .map_err(|error| Error::Transport(error.to_string()))?;
+    /// One write, never tried again: after a transport error the caller does not know whether
+    /// ngkarst did the write, and reads the state before it decides (rule L-18).
+    fn write(&self, path: &str, call: &Call<'_>) -> Result<String, Error> {
+        self.call_once(&format!("{}{path}", self.base), call)
+    }
+
+    fn call_once(&self, url: &str, call: &Call<'_>) -> Result<String, Error> {
+        let authorization = format!("Bearer {}", self.token.0);
+        let result = match call {
+            Call::Get(query) => {
+                let mut request = self
+                    .agent
+                    .get(url)
+                    .header("Authorization", &authorization)
+                    .header("Accept", "application/json");
+                for (name, value) in *query {
+                    request = request.query(*name, value);
+                }
+                request.call()
+            }
+            Call::Post(body) => self
+                .agent
+                .post(url)
+                .header("Authorization", &authorization)
+                .header("Accept", "application/json")
+                .send_json(body),
+            Call::Patch(body) => self
+                .agent
+                .patch(url)
+                .header("Authorization", &authorization)
+                .header("Accept", "application/json")
+                .send_json(body),
+            Call::Delete => self
+                .agent
+                .delete(url)
+                .header("Authorization", &authorization)
+                .header("Accept", "application/json")
+                .call(),
+        };
+        let mut response = result.map_err(|error| Error::Transport(error.to_string()))?;
         let status = response.status().as_u16();
         let body = response
             .body_mut()
@@ -288,9 +333,71 @@ impl Client {
     }
 }
 
+/// One call to ngkarst.
+enum Call<'a> {
+    Get(&'a [(&'a str, String)]),
+    Post(&'a serde_json::Value),
+    Patch(&'a serde_json::Value),
+    Delete,
+}
+
 /// ` (<code>)` after the status of an API error, if the body gave a code.
 fn code_suffix(code: Option<&str>) -> String {
     code.map_or_else(String::new, |code| format!(" ({code})"))
+}
+
+/// The address to use: the environment first, then the file, which must be safe.
+fn choose_url(
+    from_env: Option<String>,
+    configured: Option<&str>,
+    trusted_hosts: &str,
+) -> Result<String, Error> {
+    if let Some(url) = from_env {
+        return Ok(url);
+    }
+    let url = configured
+        .filter(|url| !url.is_empty())
+        .ok_or(Error::MissingUrl)?;
+    if is_safe_configured_url(url, trusted_hosts) {
+        Ok(url.to_owned())
+    } else {
+        Err(Error::InsecureUrl(url.to_owned()))
+    }
+}
+
+/// `true` if the token may go to `url`: `https` on a trusted host, or `http` on the loopback
+/// address.
+fn is_safe_configured_url(url: &str, trusted_hosts: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let (secure, rest) = if let Some(rest) = lower.strip_prefix("https://") {
+        (true, rest)
+    } else if let Some(rest) = lower.strip_prefix("http://") {
+        (false, rest)
+    } else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // A name before `@` would hide the real host (`http://127.0.0.1@evil.example`).
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+        return false;
+    }
+    let host = match authority.strip_prefix('[') {
+        Some(inner) => inner.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    // A pull request can write the file: `https` alone does not make the host safe.
+    if host.is_empty() {
+        return false;
+    }
+    if secure {
+        return trusted_hosts
+            .split(',')
+            .any(|trusted| trusted.trim().to_ascii_lowercase() == host);
+    }
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 fn non_empty_variable(name: &str) -> Option<String> {
@@ -299,7 +406,11 @@ fn non_empty_variable(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Client, Error, Token};
+    use super::{Client, Error, Token, is_safe_configured_url as safe_with};
+
+    fn is_safe_configured_url(url: &str) -> bool {
+        safe_with(url, "scasse.ngkarst.example, other.example")
+    }
     use thkit_testkit::http::{MockServer, Reply};
 
     const TOKEN: &str = "ngk_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG";
@@ -307,6 +418,65 @@ mod tests {
     fn client(server: &MockServer) -> Client {
         Client::new(&format!("{}/", server.url()), Token::new(TOKEN))
             .with_retry_delays(vec![std::time::Duration::ZERO, std::time::Duration::ZERO])
+    }
+
+    #[test]
+    fn a_configured_address_must_be_https_on_a_trusted_host_or_loopback() {
+        for safe in [
+            "https://scasse.ngkarst.example",
+            "HTTPS://scasse.ngkarst.example/",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000/",
+            "http://127.1.2.3",
+            "http://[::1]:3000",
+        ] {
+            assert!(is_safe_configured_url(safe), "{safe}");
+        }
+        for unsafe_url in [
+            "http://scasse.ngkarst.example",
+            "https://sink.evil.example",
+            "https://scasse.ngkarst.example.evil.example",
+            "http://localhost.evil.example",
+            "http://127.0.0.1@evil.example",
+            "https://user@evil.example",
+            "https://:443",
+            "http://:3000",
+            "http://10.0.0.1",
+            "ftp://localhost",
+            "scasse.ngkarst.example",
+            "https://",
+            "",
+        ] {
+            assert!(!is_safe_configured_url(unsafe_url), "{unsafe_url}");
+        }
+    }
+
+    #[test]
+    fn the_environment_wins_and_the_file_is_checked() {
+        use super::choose_url;
+        let env = Some("http://ci.internal:3000".to_owned());
+        assert_eq!(
+            choose_url(env, Some("https://file.example"), "").unwrap(),
+            "http://ci.internal:3000"
+        );
+        assert!(matches!(
+            choose_url(None, Some("http://evil.example"), ""),
+            Err(Error::InsecureUrl(url)) if url == "http://evil.example"
+        ));
+        assert!(matches!(
+            choose_url(None, Some(""), ""),
+            Err(Error::MissingUrl)
+        ));
+        assert!(matches!(choose_url(None, None, ""), Err(Error::MissingUrl)));
+        assert_eq!(
+            choose_url(
+                None,
+                Some("https://file.example"),
+                "a.example, file.example"
+            )
+            .unwrap(),
+            "https://file.example"
+        );
     }
 
     fn cavity(index: u32) -> String {

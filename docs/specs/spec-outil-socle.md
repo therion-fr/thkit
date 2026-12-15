@@ -120,10 +120,17 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
   | Variable | Rôle |
   |---|---|
   | `NGKARST_URL` | adresse de l'instance ; elle prime sur `ngkarst.url` |
+  | `NGKARST_TRUSTED_HOSTS` | hôtes `https` acceptés pour `ngkarst.url`, séparés par des virgules |
   | `NGKARST_TOKEN` | jeton d'API `ngk_…` ; jamais écrit dans un journal ni un message |
   | `GITHUB_SERVER_URL` | adresse de la forge, posée par Gitea Actions |
   | `GITHUB_REPOSITORY` | dépôt `propriétaire/nom`, posé par Gitea Actions |
   | `GITEA_TOKEN` | jeton de la forge ; le workflow le passe depuis `secrets.GITEA_TOKEN` |
+
+  Une PR peut changer `.thkit.toml`, qui est versionné. L'outil n'accepte donc l'adresse de
+  `ngkarst.url` en `https` si son hôte figure dans `NGKARST_TRUSTED_HOSTS`, ou en `http` sur la
+  boucle locale (`localhost`, `127.0.0.0/8`, `::1`) : sinon il s'arrête avant d'envoyer le jeton.
+  `https` seul ne suffit pas : une PR peut écrire l'adresse d'un hôte qu'elle contrôle.
+  L'adresse de `NGKARST_URL` n'a pas cette limite.
 
 ## Client ngkarst
 
@@ -153,8 +160,8 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
 
   ```markdown
   <!-- thkit:tracking-issue v1 -->
-  This issue is kept by thkit. Edit the Cavity and Do not publish columns, and tick the
-  proposals: thkit keeps these edits. thkit rewrites the rest of this description.
+  This issue is kept by thkit. Edit the Cavity and Do not publish columns: thkit keeps these edits.
+  To accept a proposal, write its cavity in the Cavity column. thkit rewrites the rest of this description.
 
   ## Links
 
@@ -179,8 +186,8 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
   - le dernier passage : texte libre, écrit par l'outil.
 - **S-30** Une proposition est un élément de liste `- [ ]` ou `- [x]` qui commence par le chemin
   d'un `thconfig` en span de code. L'outil garde son texte tel quel.
-- **S-31** La dernière ligne de `## State` vaut `` Last processed commit: `<sha>` `` ou
-  `Last processed commit: none`.
+- **S-31** La dernière ligne de `## State` est obligatoire et vaut
+  `` Last processed commit: `<sha>` `` ou `Last processed commit: none`.
 - **S-32** Un format illisible arrête l'outil : le message cite le numéro et le texte de la ligne.
   Une ligne vide est permise partout ; le texte avant `## Links` est réécrit par l'outil.
 - **S-33** À chaque passage, l'outil fusionne la table avec les projets trouvés :
@@ -189,7 +196,9 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
   - une ligne dont le projet a disparu reste, avec le dernier passage `absent` ;
   - les lignes se trient par chemin.
 - **S-34** L'outil ne réécrit la description que si elle change. Lire puis réécrire une
-  description au format ne la change pas.
+  description au format ne la change pas. Il relit avec le format la description qu'il va écrire
+  et n'écrit rien si elle n'est pas lisible : un chemin vide, absolu, avec `..` ou avec un
+  composant vide, ou un commit qui n'est pas hexadécimal, arrête l'outil.
 
 ## Commande `thkit status`
 

@@ -2,11 +2,13 @@
 //!
 //! It compiles the Therion outputs of a survey repository and publishes them on ngkarst. `status`
 //! and `inspect` change nothing; `move` and `rename-survey` rewrite the repository, with a dry run
-//! and a comparison by Therion; the commands that publish land with issues #3 and #4. Exit codes
-//! (rule S-36): 0 on success, 1 on error, 2 on a usage error.
+//! and a comparison by Therion; `link-init` and `link-update` link each project to a cavity of
+//! ngkarst; the commands that publish the outputs land with issue #4. Exit codes (rule S-36): 0 on
+//! success, 1 on error, 2 on a usage error.
 
 mod config;
 mod inspect;
+mod link;
 mod status;
 mod transform;
 
@@ -55,6 +57,11 @@ enum Command {
         #[command(flatten)]
         options: transform::Options,
     },
+    /// Propose a cavity of ngkarst for each Therion project without a link, and write the links
+    /// that the clues make sure of in the tracking issue.
+    LinkInit(link::run::Options),
+    /// Bring the folders of ngkarst in line with the tracking issue.
+    LinkUpdate(link::run::UpdateArgs),
     /// Rename a survey, and fix every reference that goes through it.
     RenameSurvey {
         /// The full name of the survey, innermost first: `b.part.cave`.
@@ -76,6 +83,8 @@ pub(crate) enum Error {
     #[error(transparent)]
     Tracking(#[from] thkit_forge::tracking::SyncError),
     #[error(transparent)]
+    Ngkarst(#[from] thkit_ngkarst::Error),
+    #[error(transparent)]
     Corpus(#[from] thkit_visit::CorpusError),
     #[error(transparent)]
     Transform(#[from] thkit_visit::TransformError),
@@ -83,6 +92,12 @@ pub(crate) enum Error {
     Edit(#[from] thkit_visit::EditError),
     #[error(transparent)]
     Compare(#[from] thkit_visit::CompareError),
+    #[error("no tracking issue: run `thkit link-init` first")]
+    NoTrackingIssue,
+    #[error("{0} rows ended in an error")]
+    Links(usize),
+    #[error("{0}")]
+    Git(String),
     #[error("the centreline changes: nothing written")]
     Different,
     #[error("{0} inclusions not found")]
@@ -104,6 +119,8 @@ fn main() -> ExitCode {
             &options,
             &mut std::io::stdout().lock(),
         ),
+        Command::LinkInit(options) => link::run::init(&options, &mut std::io::stdout().lock()),
+        Command::LinkUpdate(args) => link::run::update(&args, &mut std::io::stdout().lock()),
         Command::RenameSurvey {
             survey,
             name,

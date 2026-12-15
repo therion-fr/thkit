@@ -914,6 +914,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "thkit-forge",
+ "thkit-ngkarst",
  "thkit-parser",
  "thkit-testkit",
  "thkit-visit",

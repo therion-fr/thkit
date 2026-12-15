@@ -81,10 +81,11 @@ exclude = ["old", "drafts"]
 | Variable | Use |
 |---|---|
 | `NGKARST_URL` | address of ngkarst; it wins over `[ngkarst] url` |
-| `NGKARST_TOKEN` | token of the service account of ngkarst (later commands) |
+| `NGKARST_TRUSTED_HOSTS` | hosts that may come from `.thkit.toml` over `https`, split by commas |
+| `NGKARST_TOKEN` | token of the service account of ngkarst (`link-init`, `link-update`) |
 | `GITHUB_SERVER_URL` | address of the forge, set by the CI |
 | `GITHUB_REPOSITORY` | `owner/name` of the repository, set by the CI |
-| `GITEA_TOKEN` | token of the forge, to read the tracking issue |
+| `GITEA_TOKEN` | token of the forge, to read the tracking issue (`link-init` and `link-update` also write it) |
 
 Without `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` or `GITEA_TOKEN`, `thkit status` does not read
 the tracking issue and says which variable is missing. thkit never prints a token.
@@ -98,7 +99,7 @@ projects and ngkarst`.
 | Section | Content |
 |---|---|
 | `## Links` | one row per project: the cavity (its UUID or its address on ngkarst), the box `Do not publish`, the last run |
-| `## Proposals` | the cavities that thkit proposes; tick a box to accept one |
+| `## Proposals` | the cavities that thkit proposes; to accept one, write its cavity in the row of `## Links` |
 | `## State` | the last commit that thkit processed |
 
 Edit the cavity and the box `Do not publish` by hand: thkit keeps these cells. thkit writes the

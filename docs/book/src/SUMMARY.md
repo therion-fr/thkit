@@ -7,6 +7,7 @@
 - [The image in the CI of a survey repository](user/ci.md)
 - [`thkit status`: what thkit sees in a repository](user/status.md)
 - [`thkit inspect`, `thkit move`, `thkit rename-survey`](user/visit.md)
+- [`thkit link-init` and `thkit link-update`](user/links.md)
 
 # Guide développeur
 

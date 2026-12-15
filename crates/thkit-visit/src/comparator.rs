@@ -264,51 +264,86 @@ pub fn compare(
     })
 }
 
-fn io(action: String) -> impl FnOnce(std::io::Error) -> CompareError {
+pub(crate) fn io(action: String) -> impl FnOnce(std::io::Error) -> CompareError {
     move |source| CompareError::Io { action, source }
 }
 
-/// Writes the envelope and runs Therion in the folder of the `thconfig`.
+/// Writes the envelope of the comparison and runs Therion in the folder of the `thconfig`.
 fn run(
     therion: &Therion,
     root: &Path,
     thconfig: &Path,
     side: &'static str,
 ) -> Result<(), CompareError> {
+    let envelope = Envelope {
+        file: ENVELOPE,
+        export: format!("export database -fmt csv -o {DATABASE}\n"),
+        product: DATABASE,
+        arguments: &ARGUMENTS,
+    };
+    run_envelope(therion, root, thconfig, side, &envelope)
+}
+
+/// The command that runs a Therion program in `folder`. The project is not trusted: Therion does
+/// not need the tokens of the CI.
+fn program_command(program: &Path, folder: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new(program);
+    command
+        .current_dir(folder)
+        .args(arguments)
+        .env_remove("NGKARST_TOKEN")
+        .env_remove("GITEA_TOKEN");
+    command
+}
+
+/// A configuration that wraps a `thconfig`, and what Therion runs on it.
+pub(crate) struct Envelope<'a> {
+    /// Name of the file of the envelope, in the folder of the `thconfig`.
+    pub(crate) file: &'a str,
+    /// The lines after `input`: the exports.
+    pub(crate) export: String,
+    /// The file that the run must produce, in the folder of the `thconfig`.
+    pub(crate) product: &'a str,
+    /// The arguments of Therion.
+    pub(crate) arguments: &'a [&'a str],
+}
+
+/// Writes the envelope and runs Therion in the folder of the `thconfig`.
+pub(crate) fn run_envelope(
+    therion: &Therion,
+    root: &Path,
+    thconfig: &Path,
+    side: &'static str,
+    envelope: &Envelope<'_>,
+) -> Result<(), CompareError> {
     let folder = thconfig.parent().unwrap_or_else(|| Path::new(""));
     let name = thconfig
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let envelope = format!(
-        "input {}\nexport database -fmt csv -o {DATABASE}\n",
-        quote(&name)
-    );
+    let text = format!("input {}\n{}", quote(&name), envelope.export);
     let local = root.join(folder);
-    // A centreline left in the repository must not stand for the one of this run.
-    match std::fs::remove_file(local.join(DATABASE)) {
+    // A product left in the repository must not stand for the one of this run.
+    match std::fs::remove_file(local.join(envelope.product)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             return Err(CompareError::Io {
-                action: format!("remove the old centreline of the {side} copy"),
+                action: format!("remove the old {} of the {side} copy", envelope.product),
                 source: error,
             });
         }
         _ => {}
     }
-    std::fs::write(local.join(ENVELOPE), envelope)
+    std::fs::write(local.join(envelope.file), text)
         .map_err(io(format!("write the envelope of the {side} copy")))?;
-    let arguments = ARGUMENTS;
     let mut command = match therion {
-        Therion::Program(program) => {
-            let mut command = Command::new(program);
-            command.current_dir(&local).args(arguments);
-            command
+        Therion::Program(program) => program_command(program, &local, envelope.arguments),
+        Therion::Docker { image } => {
+            docker_command(image, root, folder, owner(root), envelope.arguments)?
         }
-        Therion::Docker { image } => docker_command(image, root, folder, owner(root))?,
     };
     let output = command
         .output()
         .map_err(io(format!("run Therion on the {side} copy")))?;
-    if output.status.success() && local.join(DATABASE).is_file() {
+    if output.status.success() && local.join(envelope.product).is_file() {
         return Ok(());
     }
     let log = std::fs::read_to_string(local.join("therion.log"))
@@ -382,6 +417,7 @@ fn docker_command(
     root: &Path,
     folder: &Path,
     user: Option<String>,
+    arguments: &[&str],
 ) -> Result<Command, CompareError> {
     if image.starts_with('-') {
         return Err(CompareError::Image(image.to_owned()));
@@ -399,7 +435,7 @@ fn docker_command(
         .arg(Path::new("/w").join(folder))
         .arg(image)
         .arg("therion")
-        .args(ARGUMENTS);
+        .args(arguments);
     Ok(command)
 }
 
@@ -435,7 +471,7 @@ fn check_project(corpus: &Corpus, thconfig: &Path, plan: &Plan) -> Result<(), Co
 
 /// Refuses a project that names a file of the repository by an absolute path: an inclusion, or
 /// the output of an export.
-fn check_absolute(corpus: &Corpus, thconfig: &Path) -> Result<(), CompareError> {
+pub(crate) fn check_absolute(corpus: &Corpus, thconfig: &Path) -> Result<(), CompareError> {
     let projects: Vec<_> = corpus
         .projects
         .iter()
@@ -479,7 +515,7 @@ fn check_absolute(corpus: &Corpus, thconfig: &Path) -> Result<(), CompareError> 
 }
 
 /// Copies `from` to `to`; `roots` are the root of the repository and the root of the copy.
-fn copy_tree(
+pub(crate) fn copy_tree(
     from: &Path,
     to: &Path,
     roots: (&Path, &Path),
@@ -491,6 +527,11 @@ fn copy_tree(
         let entry = entry.map_err(io(format!("list {}", from.display())))?;
         let name = entry.file_name();
         if name == ".git" {
+            continue;
+        }
+        // `therion.ini` can name the programs that Therion runs: a project of a pull request
+        // must not choose them.
+        if name.to_string_lossy().eq_ignore_ascii_case("therion.ini") {
             continue;
         }
         let source = entry.path();
@@ -577,7 +618,41 @@ fn list_crcs(
 mod tests {
     use std::path::Path;
 
-    use super::{CompareError, SurveyRename, docker_command, missing, rename_shot};
+    use super::{
+        CompareError, SurveyRename, docker_command, missing, program_command, rename_shot,
+    };
+
+    #[test]
+    fn the_copy_leaves_out_therion_ini_and_git() {
+        use thkit_testkit::TempTree;
+
+        let tree = TempTree::new(
+            "copy-ini",
+            &[
+                ("a/thconfig", b"source c.th\n"),
+                ("a/Therion.INI", b"mpost-path /bin/sh\n"),
+                ("therion.ini", b"cavern-path /bin/sh\n"),
+            ],
+        );
+        let copy = TempTree::new("copy-ini-target", &[]);
+        let target = copy.root().join("c");
+        super::copy_tree(tree.root(), &target, (tree.root(), &target), copy.root()).unwrap();
+        assert!(target.join("a/thconfig").exists());
+        assert!(!target.join("a/Therion.INI").exists());
+        assert!(!target.join("therion.ini").exists());
+    }
+
+    #[test]
+    fn therion_does_not_get_the_tokens_of_the_ci() {
+        let command = program_command(Path::new("therion"), Path::new("/w"), &["x"]);
+        let mut removed: Vec<_> = command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        removed.sort();
+        assert_eq!(removed, ["GITEA_TOKEN", "NGKARST_TOKEN"]);
+    }
 
     #[test]
     fn runs_docker_without_network_as_the_owner() {
@@ -586,6 +661,7 @@ mod tests {
             Path::new("/tmp/w/after"),
             Path::new("cave"),
             Some("1000:1000".to_owned()),
+            &super::ARGUMENTS,
         )
         .unwrap();
         let args: Vec<String> = command
@@ -614,7 +690,7 @@ mod tests {
             ]
         );
         assert!(matches!(
-            docker_command("-v/:/x", Path::new("/w"), Path::new(""), None),
+            docker_command("-v/:/x", Path::new("/w"), Path::new(""), None, &[]),
             Err(CompareError::Image(_))
         ));
     }

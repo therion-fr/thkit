@@ -108,7 +108,7 @@ pub(crate) fn run(
 
 /// A new folder for the copies of the comparator, created by this process alone: its name is not
 /// known in advance, the creation fails if it exists, and only the user can open it.
-fn work_folder() -> Result<PathBuf, Error> {
+pub(crate) fn work_folder() -> Result<PathBuf, Error> {
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -137,6 +137,6 @@ fn work_folder() -> Result<PathBuf, Error> {
         .into())
 }
 
-fn absolute(path: &Path) -> Result<PathBuf, Error> {
+pub(crate) fn absolute(path: &Path) -> Result<PathBuf, Error> {
     Ok(thkit_parser::paths::normalize(&std::path::absolute(path)?))
 }

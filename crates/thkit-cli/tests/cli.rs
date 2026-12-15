@@ -91,7 +91,7 @@ const SURVEY: &[(&str, &str)] = &[
     ),
     (
         "zone/P9/cavite.thconfig",
-        "input ../../layout.thconfig\nsource cavite\nexport map -o ../p9.pdf\nexport model\n",
+        "input ../../layout.thconfig\nsource cavite\nexport map -o ../martel-p9.pdf\nexport model\n",
     ),
     ("zone/P9/cavite.th", "input data/gone\n"),
     ("layout.thconfig", "layout l\nendlayout\n"),
@@ -109,7 +109,7 @@ fn status_lists_projects_files_exports_and_missing_inclusions() {
         "projects: 1, fragments: 1",
         "  fragment layout.thconfig",
         "\nzone/P9/cavite.thconfig\n  exports: 2\n",
-        "    map plan pdf -> zone/p9.pdf\n",
+        "    map plan pdf -> zone/martel-p9.pdf\n",
         "    model loch -> zone/P9/cave.lox (default name)\n",
         "  files: 3\n    zone/P9/cavite.thconfig\n    layout.thconfig\n    zone/P9/cavite.th\n",
         "    zone/P9/cavite.th:1: `data/gone` not found\n",
@@ -200,4 +200,154 @@ fn a_usage_error_exits_with_2() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
+}
+
+/// A Therion that exports a model without any entrance.
+fn fake_therion_without_entrance() -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    // One folder per call: parallel tests never write the same script.
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let number = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let folder =
+        std::env::temp_dir().join(format!("thkit-cli-fake-{}-{number}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let script = folder.join("therion");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho '<kml><Folder></Folder></kml>' > thkit-entrances.kml\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+/// `thkit <command> --repo <survey>` with the forge and ngkarst of the test, and no Therion.
+fn link(
+    survey: &Survey,
+    command: &str,
+    extra: &[&str],
+    forge: &str,
+    ngkarst: &str,
+) -> std::process::Output {
+    let mut run = Command::cargo_bin("thkit").unwrap();
+    run.arg(command).arg("--repo").arg(&survey.0);
+    run.arg("--therion").arg(fake_therion_without_entrance());
+    run.args(extra);
+    run.env("GITHUB_SERVER_URL", forge)
+        .env("GITHUB_REPOSITORY", "o/r")
+        .env("GITEA_TOKEN", "forge-secret")
+        .env("NGKARST_URL", ngkarst)
+        .env("NGKARST_TOKEN", "ngk_secret");
+    run.output().unwrap()
+}
+
+const CAVITIES: &str = r#"{"total":2,"page":1,"taille":500,"liste":[
+    {"uuid":"0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09","nom":"Gouffre Martel P9","entrees":1},
+    {"uuid":"1c8d3b7f-3a4e-4d2c-8b9f-6e5a4d3c2b1a","nom":"Gouffre Z1","entrees":1}]}"#;
+const NO_ENTRANCE: &str = r#"{"total":0,"page":1,"taille":500,"liste":[]}"#;
+const FOLDER: &str = r#"{"uuid":"2d9e4c80-4b5f-4e3d-9ca0-7f6b5e4d3c2b","titre":"P9/cavite.thconfig",
+    "referenceExterne":"o/r#zone/P9/cavite.thconfig","verrouille":true,
+    "porteur":{"type":"cavite","uuid":"0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09"}}"#;
+
+#[test]
+fn link_init_dry_run_reports_and_writes_nothing() {
+    use thkit_testkit::http::{MockServer, Reply};
+    let survey = Survey::new("link-dry", SURVEY);
+    // The issue is read twice: for the renames, then for the pass.
+    let forge = MockServer::start(vec![Reply::json(200, "[]"), Reply::json(200, "[]")]);
+    let ngkarst = MockServer::start(vec![
+        Reply::json(200, CAVITIES),
+        Reply::json(200, NO_ENTRANCE),
+        Reply::json(200, r#"{"dossiers":[]}"#),
+    ]);
+    let output = link(
+        &survey,
+        "link-init",
+        &["--dry-run"],
+        forge.url(),
+        ngkarst.url(),
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("zone/P9/cavite.thconfig: link to Gouffre Martel P9"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("would create the folder"), "{stdout}");
+    assert!(stdout.ends_with("dry run: nothing written\n"), "{stdout}");
+    assert!(!stdout.contains("secret"));
+    let requests: Vec<_> = forge.finish().into_iter().chain(ngkarst.finish()).collect();
+    assert!(
+        requests.iter().all(|request| request.method == "GET"),
+        "{requests:?}"
+    );
+}
+
+#[test]
+fn link_init_writes_the_issue_and_the_folder_then_link_update_has_nothing_to_do() {
+    use thkit_testkit::http::{MockServer, Reply};
+    let survey = Survey::new("link-wet", SURVEY);
+    let created = serde_json::json!({
+        "number": 7, "title": "thkit", "body": "<!-- thkit:tracking-issue v1 -->",
+        "html_url": "https://forge/o/r/issues/7", "updated_at": "t"
+    });
+    let forge = MockServer::start(vec![
+        Reply::json(200, "[]"),
+        Reply::json(200, "[]"),
+        Reply::json(200, "[]"),
+        Reply::json(201, &created.to_string()),
+    ]);
+    let ngkarst = MockServer::start(vec![
+        Reply::json(200, CAVITIES),
+        Reply::json(200, NO_ENTRANCE),
+        Reply::json(200, r#"{"dossiers":[]}"#),
+        Reply::json(201, FOLDER),
+    ]);
+    let output = link(&survey, "link-init", &[], forge.url(), ngkarst.url());
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let forge_requests = forge.finish();
+    assert_eq!(forge_requests[3].method, "POST");
+    let body: serde_json::Value = serde_json::from_str(&forge_requests[3].body).unwrap();
+    let issue = body["body"].as_str().unwrap();
+    assert!(
+        issue.contains(
+            "| `zone/P9/cavite.thconfig` | 0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09 | [ ] | ok 0b7c2a6e"
+        ),
+        "{issue}"
+    );
+    let ngkarst_requests = ngkarst.finish();
+    assert_eq!(ngkarst_requests[3].method, "POST");
+    assert_eq!(
+        ngkarst_requests[3].target,
+        "/api/v1/cavites/0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09/dossiers"
+    );
+
+    // The issue now says the link is in line: `link-update` reads and writes nothing.
+    let existing = serde_json::json!([{
+        "number": 7, "title": "thkit", "body": issue,
+        "html_url": "https://forge/o/r/issues/7", "updated_at": "t"
+    }]);
+    // Three reads of the issue, each of two pages: the second page is empty.
+    let page = |_: usize| {
+        [
+            Reply::json(200, &existing.to_string()),
+            Reply::json(200, "[]"),
+        ]
+    };
+    let forge = MockServer::start((0..3).flat_map(page).collect());
+    let list = format!(r#"{{"dossiers":[{FOLDER}]}}"#);
+    let ngkarst = MockServer::start(vec![Reply::json(200, CAVITIES), Reply::json(200, &list)]);
+    let output = link(
+        &survey,
+        "link-update",
+        &["--all"],
+        forge.url(),
+        ngkarst.url(),
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let requests: Vec<_> = forge.finish().into_iter().chain(ngkarst.finish()).collect();
+    assert!(
+        requests.iter().all(|request| request.method == "GET"),
+        "{requests:?}"
+    );
 }

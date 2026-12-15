@@ -24,9 +24,9 @@ guide développeur, les tickets et les descriptions de PR.
 |---|---|
 | `thkit-parser` | Parseur de projets Therion sans perte (`thconfig`, fichiers inclus), arbre syntaxique |
 | `thkit-visit` | Visiteurs de l'arbre : parcours, modifications, déplacement de fichier, renommage de `survey`, comparateur Therion |
-| `thkit-ngkarst` | Client de l'API REST de ngkarst : cavités, entrées, erreurs typées, reprise bornée |
+| `thkit-ngkarst` | Client de l'API REST de ngkarst : cavités, entrées, dossiers, erreurs typées, reprise bornée |
 | `thkit-forge` | Client de forge derrière un trait (implémentation Gitea), issue de suivi |
-| `thkit-cli` | Binaire `thkit` (clap) : compilation Therion, publication sur ngkarst, contrôle d'une PR |
+| `thkit-cli` | Binaire `thkit` (clap) : liens `thconfig`-cavité, compilation Therion, publication sur ngkarst, contrôle d'une PR |
 | `thkit-testkit` | Support de test non publié : chemins du dépôt, projets Therion des tests |
 | `xtask` | Tâches du dépôt (`cargo xtask`) : version de Therion, étiquette de version, tests d'intégration locaux |
 
@@ -71,6 +71,7 @@ just image        # construit l'image Docker et la contrôle (tools/image-check.
 | Changer le parseur | `docs/specs/spec-parseur.md`, `docs/book/src/developpeur/parseur.md` |
 | Écrire un visiteur, changer une transformation | `docs/specs/spec-visiteurs.md`, `docs/book/src/developpeur/visiteurs.md` |
 | Changer le lecteur ou l'issue de suivi | `docs/book/src/developpeur/integration.md` |
+| Changer les liens `thconfig`-cavité (`link-init`, `link-update`) | `docs/specs/spec-liens.md`, `docs/book/src/user/links.md` |
 | Utiliser l'image dans la CI d'un dépôt de topographies | `docs/book/src/user/ci.md` |
 
 ## Vérifier avant d'écrire

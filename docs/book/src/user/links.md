@@ -1,0 +1,93 @@
+# `thkit link-init` and `thkit link-update`: link each project to a cavity
+
+A **link** ties a Therion project (a `thconfig`) to a cavity of ngkarst. The tracking issue of the
+repository holds the links and is the source of truth. On ngkarst, a link shows as a **folder** on
+the cavity: it is locked, and it receives the outputs of Therion.
+
+- `thkit link-init` proposes a cavity for each project that has no link.
+- `thkit link-update` applies the issue to ngkarst.
+
+Both commands need the environment of the CI: `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY`,
+`GITEA_TOKEN`, `NGKARST_TOKEN`, and the address of ngkarst in `NGKARST_URL` or in `.thkit.toml`.
+An address from `.thkit.toml` is accepted in two cases only: it uses `https` and its host is in
+`NGKARST_TRUSTED_HOSTS` (names split by commas, set in the CI and never in the repository), or it
+uses `http` on the loopback address. A pull request can change this file, and the token must not
+leave for another host.
+
+Run each command with `--dry-run` first. It reads, decides and reports. It writes nothing in the
+issue and nothing on ngkarst.
+
+```sh
+thkit link-init --dry-run
+thkit link-init
+thkit link-update --dry-run
+thkit link-update
+```
+
+The commands take `--repo path` to read another repository. To read the entrances of a project,
+they run Therion: `--therion path` names the program, and `--docker-image image` runs the Therion
+of a Docker image.
+
+## How `link-init` chooses
+
+`link-init` looks at each project that has an active export and no link. It uses three clues:
+
+1. the name of the folder of the `thconfig` (its parent folder if the first name tells nothing);
+2. the names of the output files of the exports;
+3. the entrances of the project, which Therion exports in WGS 84, against the entrances of ngkarst
+   within 100 m.
+
+A name agrees with a cavity if their words are the same, without case, accents or separators, and
+without generic words such as `thconfig`, `topo`, `plan` or `gouffre`. A word that mixes letters
+and digits (`P9`, `A2`) is a code of cavity: two different codes never agree.
+
+- **One cavity, two kinds of clues at least, one of them a word of name or an entrance:**
+  `link-init` writes the link in the issue and creates the folder. A code such as `A2` alone is
+  not enough: the same code seen twice is not two clues.
+- **Any other case:** `link-init` writes its candidates in the issue, with the clues of each, and
+  waits for a human. It creates no folder.
+
+## Correct a link
+
+Edit the tracking issue in the forge. `link-update` reads your edits at its next run.
+
+- **Set a cavity:** write the uuid, or the address of the cavity, in the `Cavity` column.
+- **Change a cavity:** replace the value. `link-update` moves the folder with its content.
+- **Do not publish a project:** tick the `Do not publish` box. `link-update` deletes the folder.
+  If you untick the box and write no cavity, only `link-init` decides this row again.
+- **Remove a row:** `link-update` deletes the folder of this project, then decides again as for a
+  new project.
+
+Do not edit the `Last run` column: thkit writes it and uses it to see what you changed.
+
+## What `link-update` does
+
+| What it finds | What it does |
+|---|---|
+| A linked row without a folder | creates the locked folder on the cavity |
+| A cavity different from the cavity of the folder | moves the folder |
+| A row removed, or `Do not publish` ticked | deletes the folder |
+| A `thconfig` renamed or moved in Git | follows the file: the folder keeps its content, the row its link |
+| A `thconfig` deleted from Git | deletes the folder, the row says `absent` |
+| A cavity that ngkarst does not know | does nothing, the row says `cavity not found` and counts as an error |
+| The `Cavity` cell of a linked row cleared | deletes the folder, then decides as for a new project |
+| A `thconfig` still in the repository that is no project any more | keeps the folder, the row says `not a project` |
+| A new `thconfig` | decides as `link-init` does |
+
+`link-update` checks the rows that changed, and the files that Git changed since the last commit
+processed. `--all` checks every row, and still reads the renames from Git. A second run without a
+change writes nothing. The CI must fetch the whole history of the repository: with a shallow clone
+that lacks the last commit processed, `link-init` and `link-update` stop and ask for it.
+
+Run the commands from the default branch only, and run one pass at a time: two passes at once
+create two folders for one project, and a commit that a branch of a pull request wrote in the issue
+may not be an ancestor of the default branch after a squash.
+
+`link-init` does not repair a row that a first run left in error: `link-update` does, and
+`link-init` reports the row as it is.
+
+If a row ends in an error, the other rows still run, the command exits with the code 1, and the
+last commit processed does not move: the next run checks again.
+
+Never rename a folder or change its lock on ngkarst: thkit finds the folders by their external
+reference, which has the form `owner/repository#path/to/thconfig`, not by their title.
