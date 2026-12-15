@@ -2,7 +2,7 @@
 //!
 //! For each linked project that the commits touched, the pass compiles the project, deposits the
 //! outputs in its folder, then deletes the outputs of the last pass. A failure stops the project,
-//! never the pass. The commit processed moves only when every project worked.
+//! never the pass. The commit published moves only when every project worked.
 
 use std::fmt::Write as _;
 
@@ -33,9 +33,9 @@ pub(crate) struct Target {
 /// What the pass knows of the history.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Options {
-    /// Publish every linked project (`--all`, or no commit processed yet).
+    /// Publish every linked project (`--all`, or no commit published yet).
     pub(crate) all: bool,
-    /// The paths that changed since the last commit processed.
+    /// The paths that changed since the last commit published.
     pub(crate) changed: Vec<String>,
     /// The `thconfig` renamed since the last commit: old path, new path.
     pub(crate) renames: Vec<(String, String)>,
@@ -50,7 +50,7 @@ pub(crate) struct Summary {
     pub(crate) failed: usize,
     /// Projects that the pass worked on.
     pub(crate) processed: usize,
-    /// `true` if the pass moved the commit processed.
+    /// `true` if the pass moved the commit published.
     pub(crate) advanced: bool,
 }
 
@@ -468,7 +468,7 @@ fn report(head: Option<&str>, projects: &[String], failed: usize) -> String {
     if failed > 0 {
         let _ = write!(
             text,
-            "{failed} projects failed: the commit processed does not move.\n\n"
+            "{failed} projects failed: the commit published does not move.\n\n"
         );
     }
     for project in projects {
@@ -731,7 +731,10 @@ mod tests {
         let report = forge.report().unwrap();
         assert!(report.contains("compile fails"), "{report}");
         assert!(report.contains("error: no such file"), "{report}");
-        assert!(report.contains("does not move"), "{report}");
+        assert!(
+            report.contains("the commit published does not move"),
+            "{report}"
+        );
     }
 
     #[test]
