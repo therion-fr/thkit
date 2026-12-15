@@ -60,7 +60,7 @@ enum Command {
     },
     /// Propose a cavity of ngkarst for each Therion project without a link, and write the links
     /// that the clues make sure of in the tracking issue.
-    LinkInit(link::run::Options),
+    LinkInit(link::run::InitArgs),
     /// Bring the folders of ngkarst in line with the tracking issue.
     LinkUpdate(link::run::UpdateArgs),
     /// Compile the linked projects that the commits touched, and publish their outputs in their
@@ -130,7 +130,7 @@ fn main() -> ExitCode {
             &options,
             &mut std::io::stdout().lock(),
         ),
-        Command::LinkInit(options) => link::run::init(&options, &mut std::io::stdout().lock()),
+        Command::LinkInit(args) => link::run::init(&args, &mut std::io::stdout().lock()),
         Command::LinkUpdate(args) => link::run::update(&args, &mut std::io::stdout().lock()),
         Command::TherionUpdate(args) => publish::run::update(&args, &mut std::io::stdout().lock()),
         Command::CheckPr(args) => publish::run::check(&args, &mut std::io::stdout().lock()),

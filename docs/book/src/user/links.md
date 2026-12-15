@@ -33,6 +33,10 @@ thkit link-update --dry-run
 thkit link-update
 ```
 
+`link-init` takes `--language fr|en` to choose the language of the tracking issue that it opens.
+The default is the key `language` of the section `[tracking]` of `.thkit.toml`, else French. See
+[Status](status.md) for the details.
+
 The commands take `--repo path` to read another repository. To read the entrances of a project,
 they run Therion: `--therion path` names the program, and `--docker-image image` runs the Therion
 of a Docker image.

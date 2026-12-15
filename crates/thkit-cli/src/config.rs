@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use thkit_forge::Language;
 
 /// Name of the configuration file, at the root of the repository.
 pub(crate) const FILE_NAME: &str = ".thkit.toml";
@@ -17,6 +18,18 @@ pub(crate) struct Config {
     /// Section `[scan]`.
     #[serde(default)]
     pub(crate) scan: ScanConfig,
+    /// Section `[tracking]`.
+    #[serde(default)]
+    pub(crate) tracking: TrackingConfig,
+}
+
+/// Section `[tracking]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TrackingConfig {
+    /// Language of the tracking issue that thkit opens: `fr` or `en`. `link-init --language`
+    /// wins. An issue that exists keeps its own language.
+    pub(crate) language: Option<Language>,
 }
 
 /// Section `[ngkarst]`.
@@ -93,7 +106,19 @@ mod tests {
             Some("https://scasse.ngkarst.example")
         );
         assert_eq!(config.scan.exclude, [PathBuf::from("a/b")]);
+        assert_eq!(config.tracking.language, None);
         assert_eq!(toml::from_str::<Config>("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn reads_the_language_of_the_tracking_issue() {
+        let config: Config = toml::from_str("[tracking]\nlanguage = \"en\"\n").unwrap();
+        assert_eq!(config.tracking.language, Some(thkit_forge::Language::En));
+        let error = toml::from_str::<Config>("[tracking]\nlanguage = \"de\"\n").unwrap_err();
+        assert!(
+            error.to_string().contains("unknown variant `de`"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -112,6 +112,10 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
   [scan]
   # Répertoires à écarter, par rapport à la racine du dépôt.
   exclude = ["archives", "travail/clones"]
+
+  [tracking]
+  # Langue de l'issue de suivi que l'outil ouvre : « fr » (défaut) ou « en ».
+  language = "fr"
   ```
 
 - **S-20** Une clé inconnue arrête l'outil avec un message qui la nomme.
@@ -159,9 +163,16 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
   marqueur et une table valide, et `link-update` agirait avec les droits du jeton ngkarst. Sans le
   scope `read:user`, l'outil s'arrête et le dit. S'il y a plusieurs issues du compte, la plus
   ancienne l'emporte. Le jeton a les scopes `write:issue` et `read:user`, et son compte a le droit
-  d'écriture sur le dépôt. Le titre est « thkit: links between Therion projects and ngkarst ». Le
-  texte est en anglais, comme la sortie de la ligne de commande.
-- **S-28** Après le marqueur viennent trois sections, dans cet ordre :
+  d'écriture sur le dépôt. L'issue a une langue, `fr` ou `en`. Le titre est
+  « thkit : liens entre projets Therion et ngkarst » en français, et
+  « thkit: links between Therion projects and ngkarst » en anglais.
+  - L'outil choisit la langue quand il ouvre l'issue : l'option `--language` de `link-init`,
+    sinon la clé `language` de `[tracking]` (S-19), sinon `fr`.
+  - Une issue qui existe garde sa langue : l'outil la lit et la réécrit dans cette langue, quel
+    que soit le réglage. Pour changer la langue, fermer l'issue et relancer `link-init`.
+  - L'outil lit la langue au premier titre de section. Il refuse une issue qui mélange les deux
+    langues.
+- **S-28** Après le marqueur viennent trois sections, dans cet ordre. Exemple en anglais :
 
   ```markdown
   <!-- thkit:tracking-issue v1 -->
@@ -184,6 +195,19 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
   Last processed commit: `05089e17f58bd5de8fa204407989558f92404647`
   ```
 
+  Les libellés dépendent de la langue de l'issue :
+
+  | Élément | Anglais | Français |
+  |---|---|---|
+  | Sections | `## Links`, `## Proposals`, `## State` | `## Liens`, `## Propositions`, `## État` |
+  | En-têtes de la table | `thconfig`, `Cavity`, `Do not publish`, `Last run` | `thconfig`, `Cavité`, `Ne pas publier`, `Dernier passage` |
+  | Commit traité | `Last processed commit:` | `Dernier commit traité :` |
+  | Commit publié | `Last published commit:` | `Dernier commit publié :` |
+  | Aucun commit | `none` | `aucun` |
+
+  L'introduction qui suit le marqueur est aussi traduite. Les états de la colonne du dernier
+  passage (`ok`, `new`, `waiting`, `absent`, `error: …`) ne sont pas traduits : l'outil les relit.
+
 - **S-29** Une ligne de la table a quatre cellules :
   - le chemin du `thconfig`, en span de code, relatif à la racine, avec des `/` ;
   - la cavité : vide, un uuid, ou une URL qui finit par `/cavites/<uuid>` ;
@@ -191,10 +215,11 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
   - le dernier passage : texte libre, écrit par l'outil.
 - **S-30** Une proposition est un élément de liste `- [ ]` ou `- [x]` qui commence par le chemin
   d'un `thconfig` en span de code. L'outil garde son texte tel quel.
-- **S-31** La première ligne de `## State` est obligatoire et vaut
-  `` Last processed commit: `<sha>` `` ou `Last processed commit: none`. Une seconde ligne
-  facultative, `` Last published commit: `<sha>` ``, appartient à `therion-update`
-  ([spec-publication.md](spec-publication.md), P-17).
+- **S-31** La première ligne de la section d'état (`## State` ou `## État`) est obligatoire. Elle
+  vaut `` Last processed commit: `<sha>` `` ou `Last processed commit: none` en anglais, et
+  `` Dernier commit traité : `<sha>` `` ou `Dernier commit traité : aucun` en français. Une seconde
+  ligne facultative, `` Last published commit: `<sha>` `` ou `` Dernier commit publié : `<sha>` ``,
+  appartient à `therion-update` ([spec-publication.md](spec-publication.md), P-17).
 - **S-32** Un format illisible arrête l'outil : le message cite le numéro et le texte de la ligne.
   Une ligne vide est permise partout ; le texte avant `## Links` est réécrit par l'outil.
 - **S-33** À chaque passage, l'outil fusionne la table avec les projets trouvés :

@@ -14,7 +14,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use thkit_forge::tracking::{MARKER, SyncAction, sync};
+use thkit_forge::tracking::{Language, MARKER, SyncAction, sync};
 use thkit_forge::{Forge, Gitea, Issue};
 
 const UUID: &str = "0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09";
@@ -53,7 +53,7 @@ pub(crate) fn run(repository: &str) -> Result<String, String> {
     }
 
     let (issue, _, action) =
-        sync(&forge, &found("new"), Some("aaaaaaa")).map_err(|error| text(&error))?;
+        sync(&forge, &found("new"), Some("aaaaaaa"), Language::En).map_err(|error| text(&error))?;
     expect(
         action == SyncAction::Created,
         "the first run opens the issue",
@@ -112,7 +112,7 @@ fn check_runs(
     step("2. human correction: cavity on cave/thconfig, Do not publish on other".to_owned());
 
     let (_, tracking, action) =
-        sync(forge, &found("ok"), Some("bbbbbbb")).map_err(|error| text(&error))?;
+        sync(forge, &found("ok"), Some("bbbbbbb"), Language::En).map_err(|error| text(&error))?;
     expect(
         action == SyncAction::Updated,
         "the second run writes the new states",
@@ -128,7 +128,7 @@ fn check_runs(
     step("3. second run: correction kept, states written".to_owned());
 
     let (_, _, action) =
-        sync(forge, &found("ok"), Some("bbbbbbb")).map_err(|error| text(&error))?;
+        sync(forge, &found("ok"), Some("bbbbbbb"), Language::En).map_err(|error| text(&error))?;
     expect(
         action == SyncAction::Unchanged,
         "the third run writes nothing",

@@ -5,8 +5,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use thkit_forge::Gitea;
 use thkit_forge::tracking;
+use thkit_forge::{Gitea, Language};
 use thkit_ngkarst::{Client, Position};
 use thkit_parser::paths::relative_to;
 use thkit_parser::scan_repository;
@@ -36,6 +36,18 @@ pub(crate) struct Options {
     pub(crate) docker_image: Option<String>,
 }
 
+/// `thkit link-init` has one more option.
+#[derive(Debug, Clone, clap::Args)]
+pub(crate) struct InitArgs {
+    #[command(flatten)]
+    pub(crate) options: Options,
+    /// Language of the tracking issue that this command opens: `fr` or `en`. Default: the key
+    /// `language` of `[tracking]` in `.thkit.toml`, else `fr`. An issue that exists keeps its
+    /// language.
+    #[arg(long, value_name = "LANGUAGE")]
+    pub(crate) language: Option<Language>,
+}
+
 /// `thkit link-update` has one more option.
 #[derive(Debug, Clone, clap::Args)]
 pub(crate) struct UpdateArgs {
@@ -52,8 +64,14 @@ pub(crate) struct UpdateArgs {
 ///
 /// [`Error`] if the repository, the forge, ngkarst or the issue fails, or if a row ends in an
 /// error.
-pub(crate) fn init(options: &Options, out: &mut dyn Write) -> Result<(), Error> {
-    run(options, &Mode::Init(Vec::new()), false, out)
+pub(crate) fn init(args: &InitArgs, out: &mut dyn Write) -> Result<(), Error> {
+    run(
+        &args.options,
+        args.language,
+        &Mode::Init(Vec::new()),
+        false,
+        out,
+    )
 }
 
 /// Runs `link-update`.
@@ -64,14 +82,22 @@ pub(crate) fn init(options: &Options, out: &mut dyn Write) -> Result<(), Error> 
 pub(crate) fn update(args: &UpdateArgs, out: &mut dyn Write) -> Result<(), Error> {
     run(
         &args.options,
+        None,
         &Mode::Update(UpdateOptions::default()),
         args.all,
         out,
     )
 }
 
-fn run(options: &Options, mode: &Mode, all: bool, out: &mut dyn Write) -> Result<(), Error> {
+fn run(
+    options: &Options,
+    language: Option<Language>,
+    mode: &Mode,
+    all: bool,
+    out: &mut dyn Write,
+) -> Result<(), Error> {
     let config = Config::load(&options.repo)?;
+    let language = language.or(config.tracking.language).unwrap_or_default();
     let repository = scan_repository(&options.repo, &config.scan.exclude)?;
     let root = repository.root.clone();
     let projects: Vec<ProjectInfo> = repository
@@ -147,6 +173,7 @@ fn run(options: &Options, mode: &Mode, all: bool, out: &mut dyn Write) -> Result
             ngkarst: &client,
             entrances: &mut source,
             repository: forge.repository(),
+            language,
             dry_run: options.dry_run,
             exists: &|path| root.join(path).exists(),
         };

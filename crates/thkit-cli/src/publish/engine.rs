@@ -6,8 +6,8 @@
 
 use std::fmt::Write as _;
 
-use thkit_forge::Forge;
 use thkit_forge::tracking;
+use thkit_forge::{Forge, Language};
 use thkit_ngkarst::Error as NgkError;
 
 use super::outputs::{self, Plan};
@@ -61,6 +61,8 @@ pub(crate) struct Engine<'a> {
     pub(crate) build: &'a mut dyn Build,
     /// The repository `owner/name`, for the references of the folders.
     pub(crate) repository: &'a str,
+    /// Language of the tracking issue, if the run opens it.
+    pub(crate) language: Language,
     /// Compile and report; write nothing (rule P-19).
     pub(crate) dry_run: bool,
 }
@@ -260,7 +262,7 @@ impl Engine<'_> {
                 }
             }
             // `last_commit` is the commit of `link-update`: the two commands keep their own.
-            let synced = tracking::sync_with(self.forge, &found, None, |tracking| {
+            let synced = tracking::sync_with(self.forge, &found, None, self.language, |tracking| {
                 tracking.last_published = head.map(str::to_owned);
             });
             match synced {
@@ -596,6 +598,7 @@ mod tests {
             store,
             build,
             repository: REPO,
+            language: thkit_forge::Language::default(),
             dry_run,
         }
         .run(&targets(), Some(HEAD), options)

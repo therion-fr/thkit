@@ -9,19 +9,92 @@ use crate::{Error, Forge, Issue};
 /// Marker that identifies the tracking issue (rule S-27).
 pub const MARKER: &str = "<!-- thkit:tracking-issue v1 -->";
 
-/// Title of the tracking issue.
-pub const TITLE: &str = "thkit: links between Therion projects and ngkarst";
+/// Language of the tracking issue (rule S-27).
+///
+/// The language is the one of the labels that the human reads: title, introduction, headings,
+/// header of the table and lines of the state. The states of the column of the last run are
+/// machine words and stay the same in every language.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    /// French, the default.
+    #[default]
+    Fr,
+    /// English.
+    En,
+}
 
-const INTRODUCTION: &str = "This issue is kept by thkit. Edit the Cavity and Do not publish \
+impl Language {
+    /// Every language, in the order of the detection.
+    const ALL: [Self; 2] = [Self::Fr, Self::En];
+
+    /// Title of the tracking issue.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        self.labels().title
+    }
+
+    const fn labels(self) -> &'static Labels {
+        match self {
+            Self::Fr => &FRENCH,
+            Self::En => &ENGLISH,
+        }
+    }
+}
+
+impl std::str::FromStr for Language {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "fr" => Ok(Self::Fr),
+            "en" => Ok(Self::En),
+            _ => Err(format!("unknown language `{text}`: expected `fr` or `en`")),
+        }
+    }
+}
+
+/// The labels of the description in one language.
+struct Labels {
+    title: &'static str,
+    introduction: &'static str,
+    links: &'static str,
+    proposals: &'static str,
+    state: &'static str,
+    table_header: [&'static str; 4],
+    last_commit: &'static str,
+    last_published: &'static str,
+    /// Value of the last commit when no commit was processed.
+    none: &'static str,
+}
+
+const FRENCH: Labels = Labels {
+    title: "thkit : liens entre projets Therion et ngkarst",
+    introduction: "Thkit tient cette issue. Modifiez les colonnes Cavité et Ne pas publier : \
+thkit garde ces modifications.\nPour accepter une proposition, écrivez sa cavité dans la colonne \
+Cavité. thkit réécrit le reste de cette description.",
+    links: "## Liens",
+    proposals: "## Propositions",
+    state: "## État",
+    table_header: ["thconfig", "Cavité", "Ne pas publier", "Dernier passage"],
+    last_commit: "Dernier commit traité :",
+    last_published: "Dernier commit publié :",
+    none: "aucun",
+};
+
+const ENGLISH: Labels = Labels {
+    title: "thkit: links between Therion projects and ngkarst",
+    introduction: "This issue is kept by thkit. Edit the Cavity and Do not publish \
 columns: thkit keeps these edits.\nTo accept a proposal, write its cavity in the Cavity column. \
-thkit rewrites the rest of this description.";
-
-const LINKS: &str = "## Links";
-const PROPOSALS: &str = "## Proposals";
-const STATE: &str = "## State";
-const TABLE_HEADER: [&str; 4] = ["thconfig", "Cavity", "Do not publish", "Last run"];
-const LAST_COMMIT: &str = "Last processed commit:";
-const LAST_PUBLISHED: &str = "Last published commit:";
+thkit rewrites the rest of this description.",
+    links: "## Links",
+    proposals: "## Proposals",
+    state: "## State",
+    table_header: ["thconfig", "Cavity", "Do not publish", "Last run"],
+    last_commit: "Last processed commit:",
+    last_published: "Last published commit:",
+    none: "none",
+};
 
 /// `Last run` of a link whose project no longer exists (rule S-33).
 pub const ABSENT: &str = "absent";
@@ -93,6 +166,8 @@ pub struct Proposal {
 /// Content of the tracking issue.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tracking {
+    /// Language of the description: read by [`Tracking::parse`], kept by [`Tracking::render`].
+    pub language: Language,
     /// Links, sorted by path.
     pub links: Vec<Link>,
     /// Proposals, in the order of the issue.
@@ -144,7 +219,8 @@ impl Tracking {
             .iter()
             .position(|line| line.contains(MARKER))
             .ok_or_else(|| error(0, "the marker of the tracking issue is missing"))?;
-        let mut reader = Reader::default();
+        let language = detect_language(&lines[start + 1..]);
+        let mut reader = Reader::new(language);
         for (index, raw) in lines.iter().enumerate().skip(start + 1) {
             reader
                 .line(raw.trim())
@@ -166,6 +242,7 @@ impl Tracking {
             return Err(error(start, "the table of links has no header"));
         }
         let mut tracking = reader.tracking;
+        tracking.language = language;
         tracking
             .links
             .sort_by(|left, right| left.thconfig.cmp(&right.thconfig));
@@ -175,13 +252,14 @@ impl Tracking {
     /// Writes the description (rule S-28).
     #[must_use]
     pub fn render(&self) -> String {
+        let labels = self.language.labels();
         let mut lines = vec![
             MARKER.to_owned(),
-            INTRODUCTION.to_owned(),
+            labels.introduction.to_owned(),
             String::new(),
-            LINKS.to_owned(),
+            labels.links.to_owned(),
             String::new(),
-            format!("| {} |", TABLE_HEADER.join(" | ")),
+            format!("| {} |", labels.table_header.join(" | ")),
             "|---|---|---|---|".to_owned(),
         ];
         lines.extend(self.links.iter().map(|link| {
@@ -195,7 +273,7 @@ impl Tracking {
                 link.last_run.replace('|', "/").replace(['\n', '\r'], " ")
             )
         }));
-        lines.extend([String::new(), PROPOSALS.to_owned(), String::new()]);
+        lines.extend([String::new(), labels.proposals.to_owned(), String::new()]);
         lines.extend(self.proposals.iter().map(|proposal| {
             format!(
                 "- [{}] `{}`{}",
@@ -210,14 +288,14 @@ impl Tracking {
         let commit = self
             .last_commit
             .as_ref()
-            .map_or_else(|| "none".to_owned(), |sha| format!("`{sha}`"));
+            .map_or_else(|| labels.none.to_owned(), |sha| format!("`{sha}`"));
         lines.extend([
-            STATE.to_owned(),
+            labels.state.to_owned(),
             String::new(),
-            format!("{LAST_COMMIT} {commit}"),
+            format!("{} {commit}", labels.last_commit),
         ]);
         if let Some(sha) = &self.last_published {
-            lines.push(format!("{LAST_PUBLISHED} `{sha}`"));
+            lines.push(format!("{} `{sha}`", labels.last_published));
         }
         let mut text = lines.join("\n");
         text.push('\n');
@@ -254,6 +332,7 @@ impl Tracking {
 
 /// State of [`Tracking::parse`] between two lines.
 struct Reader {
+    labels: &'static Labels,
     tracking: Tracking,
     section: Section,
     seen: Vec<Section>,
@@ -262,9 +341,10 @@ struct Reader {
     commit_line: bool,
 }
 
-impl Default for Reader {
-    fn default() -> Self {
+impl Reader {
+    fn new(language: Language) -> Self {
         Self {
+            labels: language.labels(),
             tracking: Tracking::default(),
             section: Section::Introduction,
             seen: Vec::new(),
@@ -272,16 +352,14 @@ impl Default for Reader {
             commit_line: false,
         }
     }
-}
 
-impl Reader {
     /// Reads one trimmed line after the marker.
     fn line(&mut self, text: &str) -> Result<(), &'static str> {
         if text.starts_with("## ") {
             let next = match text {
-                LINKS => Section::Links,
-                PROPOSALS => Section::Proposals,
-                STATE => Section::State,
+                _ if text == self.labels.links => Section::Links,
+                _ if text == self.labels.proposals => Section::Proposals,
+                _ if text == self.labels.state => Section::State,
                 _ => return Err("unknown section"),
             };
             let expected = [Section::Links, Section::Proposals, Section::State];
@@ -302,8 +380,8 @@ impl Reader {
                 self.tracking.proposals.push(parse_proposal(text)?);
                 Ok(())
             }
-            Section::State if text.starts_with(LAST_PUBLISHED) => {
-                let sha = code_span(text[LAST_PUBLISHED.len()..].trim())
+            Section::State if text.starts_with(self.labels.last_published) => {
+                let sha = code_span(text[self.labels.last_published.len()..].trim())
                     .filter(|sha| sha.chars().all(|character| character.is_ascii_hexdigit()))
                     .ok_or("a commit SHA in a code span is expected")?;
                 self.tracking.last_published = Some(sha.to_owned());
@@ -311,12 +389,12 @@ impl Reader {
             }
             Section::State => {
                 let value = text
-                    .strip_prefix(LAST_COMMIT)
+                    .strip_prefix(self.labels.last_commit)
                     .map(str::trim)
                     .ok_or("`Last processed commit:` is expected")?;
                 self.commit_line = true;
                 self.tracking.last_commit = match value {
-                    "none" => None,
+                    _ if value == self.labels.none => None,
                     _ => Some(
                         code_span(value)
                             .filter(|sha| {
@@ -334,7 +412,7 @@ impl Reader {
     fn table_line(&mut self, text: &str) -> Result<(), &'static str> {
         let cells = table_cells(text).ok_or("a table row is expected")?;
         match self.table_lines {
-            0 if cells == TABLE_HEADER => {}
+            0 if cells == self.labels.table_header => {}
             0 => return Err("the header of the table is not the expected one"),
             1 if cells.len() == 4 && cells.iter().all(|cell| is_separator(cell)) => {}
             1 => return Err("the separator of the table is expected"),
@@ -354,6 +432,21 @@ impl Reader {
         self.table_lines += 1;
         Ok(())
     }
+}
+
+/// The language of the first heading `## …` that names a section; French if there is none.
+fn detect_language(lines: &[&str]) -> Language {
+    lines
+        .iter()
+        .map(|line| line.trim())
+        .find(|line| line.starts_with("## "))
+        .and_then(|heading| {
+            Language::ALL.into_iter().find(|language| {
+                let labels = language.labels();
+                [labels.links, labels.proposals, labels.state].contains(&heading)
+            })
+        })
+        .unwrap_or_default()
 }
 
 /// Cells of a table row `| a | b |`, trimmed; `None` if the line is not a row.
@@ -484,6 +577,9 @@ pub enum SyncAction {
 /// One run on the tracking issue (rule S-33): reads it, or opens it, merges the projects
 /// found, sets the last commit processed, and writes it back if it changed (rule S-34).
 ///
+/// `language` is the language of an issue that this run opens. An issue that exists keeps its own
+/// language.
+///
 /// # Errors
 ///
 /// [`SyncError`] if the forge fails, the description does not follow the format, or a path
@@ -492,8 +588,9 @@ pub fn sync(
     forge: &dyn Forge,
     found: &[(String, String)],
     commit: Option<&str>,
+    language: Language,
 ) -> Result<(Issue, Tracking, SyncAction), SyncError> {
-    sync_with(forge, found, commit, |_| {})
+    sync_with(forge, found, commit, language, |_| {})
 }
 
 /// Like [`sync`], and `edit` changes the merged content before it is written: the commands
@@ -507,6 +604,7 @@ pub fn sync_with(
     forge: &dyn Forge,
     found: &[(String, String)],
     commit: Option<&str>,
+    language: Language,
     edit: impl FnOnce(&mut Tracking),
 ) -> Result<(Issue, Tracking, SyncAction), SyncError> {
     // Checked before any write: a row that `parse` cannot read would block every later run.
@@ -517,9 +615,13 @@ pub fn sync_with(
         return Err(SyncError::UnsupportedPath(path.clone()));
     }
     let existing = read(forge)?;
-    let mut tracking = existing
-        .as_ref()
-        .map_or_else(Tracking::default, |(_, tracking)| tracking.clone());
+    let mut tracking = existing.as_ref().map_or_else(
+        || Tracking {
+            language,
+            ..Tracking::default()
+        },
+        |(_, tracking)| tracking.clone(),
+    );
     tracking.merge(found);
     if let Some(commit) = commit {
         tracking.last_commit = Some(commit.to_owned());
@@ -529,7 +631,10 @@ pub fn sync_with(
     // What is written must be what `parse` reads, else every later run stops on this issue.
     Tracking::parse(&body).map_err(SyncError::Unreadable)?;
     let (issue, action) = match existing {
-        None => (forge.create_issue(TITLE, &body)?, SyncAction::Created),
+        None => (
+            forge.create_issue(tracking.language.title(), &body)?,
+            SyncAction::Created,
+        ),
         Some((issue, _)) if issue.body == body => (issue, SyncAction::Unchanged),
         Some((issue, _)) => (
             forge.update_issue_body(issue.number, &body)?,
@@ -541,7 +646,7 @@ pub fn sync_with(
 
 #[cfg(test)]
 mod tests {
-    use super::{CavityRef, MARKER, SyncAction, Tracking, sync};
+    use super::{CavityRef, Language, MARKER, SyncAction, Tracking, sync};
     use crate::{ChangedFile, Comment, Error, Forge, Issue};
     use std::cell::RefCell;
 
@@ -749,7 +854,7 @@ mod tests {
     fn opens_then_keeps_a_human_correction_then_writes_only_on_change() {
         let forge = Memory::default();
         let found = [("c/thconfig".to_owned(), "new".to_owned())];
-        let (_, _, action) = sync(&forge, &found, Some("aa")).unwrap();
+        let (_, _, action) = sync(&forge, &found, Some("aa"), Language::En).unwrap();
         assert_eq!(action, SyncAction::Created);
 
         let edited = forge.issue.borrow().as_ref().unwrap().body.replace(
@@ -759,7 +864,7 @@ mod tests {
         forge.update_issue_body(1, &edited).unwrap();
 
         let found = [("c/thconfig".to_owned(), "ok".to_owned())];
-        let (_, tracking, action) = sync(&forge, &found, Some("bb")).unwrap();
+        let (_, tracking, action) = sync(&forge, &found, Some("bb"), Language::En).unwrap();
         assert_eq!(action, SyncAction::Updated);
         assert_eq!(
             tracking.links[0]
@@ -771,7 +876,7 @@ mod tests {
         assert!(tracking.links[0].do_not_publish);
         assert_eq!(tracking.last_commit.as_deref(), Some("bb"));
 
-        let (_, _, action) = sync(&forge, &found, Some("bb")).unwrap();
+        let (_, _, action) = sync(&forge, &found, Some("bb"), Language::En).unwrap();
         assert_eq!(action, SyncAction::Unchanged);
         assert_eq!(*forge.writes.borrow(), 3);
     }
@@ -782,7 +887,7 @@ mod tests {
         forge
             .create_issue("t", &format!("{MARKER}\n## Links\n\n| a |\n"))
             .unwrap();
-        let error = sync(&forge, &[], None).unwrap_err();
+        let error = sync(&forge, &[], None, Language::En).unwrap_err();
         assert_eq!(
             error.to_string(),
             "tracking issue, line 4: the header of the table is not the expected one: `| a |` \
@@ -799,7 +904,13 @@ mod tests {
 
         let forge = Memory::default();
         for path in ["cave|2/thconfig", "a`b/thconfig", "a\nb/thconfig"] {
-            let error = sync(&forge, &[(path.to_owned(), "new".to_owned())], None).unwrap_err();
+            let error = sync(
+                &forge,
+                &[(path.to_owned(), "new".to_owned())],
+                None,
+                Language::En,
+            )
+            .unwrap_err();
             assert!(error.to_string().contains("cannot hold it"), "{error}");
         }
         assert_eq!(*forge.writes.borrow(), 0);
@@ -815,7 +926,13 @@ mod tests {
             "/abs/thconfig",
             "a/../b",
         ] {
-            let error = sync(&forge, &[(path.to_owned(), "new".to_owned())], None).unwrap_err();
+            let error = sync(
+                &forge,
+                &[(path.to_owned(), "new".to_owned())],
+                None,
+                Language::En,
+            )
+            .unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -827,6 +944,7 @@ mod tests {
             &forge,
             &[("c/thconfig".to_owned(), "new".to_owned())],
             Some("main"),
+            Language::En,
         )
         .unwrap_err();
         assert!(error.to_string().contains("commit SHA"), "{error}");
@@ -856,5 +974,89 @@ mod tests {
         assert_eq!(Tracking::parse(&text).unwrap(), tracking);
         let bad = text.replace("`bb`", "bb");
         assert!(Tracking::parse(&bad).is_err());
+    }
+
+    const FRENCH_SAMPLE: &str = "<!-- thkit:tracking-issue v1 -->\n\
+        Thkit tient cette issue. Modifiez les colonnes Cavité et Ne pas publier : thkit garde ces \
+        modifications.\nPour accepter une proposition, écrivez sa cavité dans la colonne Cavité. \
+        thkit réécrit le reste de cette description.\n\n## Liens\n\n\
+        | thconfig | Cavité | Ne pas publier | Dernier passage |\n|---|---|---|---|\n\
+        | `a/thconfig` |  | [ ] | new |\n\n## Propositions\n\n## État\n\n\
+        Dernier commit traité : `aa`\nDernier commit publié : `bb`\n";
+
+    #[test]
+    fn french_is_the_default_and_reads_back() {
+        assert_eq!(Language::default(), Language::Fr);
+        let mut tracking = Tracking::default();
+        tracking.merge(&[("a/thconfig".to_owned(), "new".to_owned())]);
+        tracking.last_commit = Some("aa".to_owned());
+        tracking.last_published = Some("bb".to_owned());
+        assert_eq!(tracking.render(), FRENCH_SAMPLE);
+        let read = Tracking::parse(FRENCH_SAMPLE).unwrap();
+        assert_eq!(read, tracking);
+        let none = Tracking::default().render();
+        assert!(none.ends_with("Dernier commit traité : aucun\n"), "{none}");
+        assert_eq!(Tracking::parse(&none).unwrap(), Tracking::default());
+    }
+
+    #[test]
+    fn each_language_reads_back_what_it_writes() {
+        for language in [Language::Fr, Language::En] {
+            let mut tracking = Tracking {
+                language,
+                ..Tracking::default()
+            };
+            tracking.merge(&[("a/thconfig".to_owned(), "ok".to_owned())]);
+            let text = tracking.render();
+            assert_eq!(Tracking::parse(&text).unwrap(), tracking, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_english_issue_stays_english_and_a_new_one_takes_the_language() {
+        let forge = Memory::default();
+        let found = [("c/thconfig".to_owned(), "new".to_owned())];
+        let (issue, tracking, _) = sync(&forge, &found, Some("aa"), Language::En).unwrap();
+        assert_eq!(tracking.language, Language::En);
+        assert_eq!(
+            issue.title,
+            "thkit: links between Therion projects and ngkarst"
+        );
+        let (issue, tracking, action) = sync(&forge, &found, Some("bb"), Language::Fr).unwrap();
+        assert_eq!(action, SyncAction::Updated);
+        assert_eq!(tracking.language, Language::En);
+        assert!(issue.body.contains("## Links"), "{}", issue.body);
+
+        let forge = Memory::default();
+        let (issue, tracking, _) = sync(&forge, &found, Some("aa"), Language::Fr).unwrap();
+        assert_eq!(tracking.language, Language::Fr);
+        assert_eq!(
+            issue.title,
+            "thkit : liens entre projets Therion et ngkarst"
+        );
+        assert!(issue.body.contains("## Liens"), "{}", issue.body);
+    }
+
+    #[test]
+    fn a_mixed_language_is_refused_with_its_line() {
+        let body = FRENCH_SAMPLE.replace("## Propositions", "## Proposals");
+        let error = Tracking::parse(&body).unwrap_err();
+        assert_eq!((error.line, error.reason.as_str()), (11, "unknown section"));
+        let body = FRENCH_SAMPLE.replace("| Cavité |", "| Cavity |");
+        assert_eq!(
+            Tracking::parse(&body).unwrap_err().reason,
+            "the header of the table is not the expected one"
+        );
+    }
+
+    #[test]
+    fn reads_a_language_from_its_name() {
+        assert_eq!("fr".parse(), Ok(Language::Fr));
+        assert_eq!("en".parse(), Ok(Language::En));
+        assert!(
+            "de".parse::<Language>()
+                .unwrap_err()
+                .contains("`fr` or `en`")
+        );
     }
 }

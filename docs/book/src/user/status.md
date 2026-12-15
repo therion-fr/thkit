@@ -74,6 +74,10 @@ url = "https://scasse.ngkarst.example"
 [scan]
 # Folders, relative to the root, that thkit does not read.
 exclude = ["old", "drafts"]
+
+[tracking]
+# Language of the tracking issue that thkit opens: "fr" (default) or "en".
+language = "fr"
 ```
 
 ## Environment
@@ -93,14 +97,26 @@ the tracking issue and says which variable is missing. thkit never prints a toke
 ## The tracking issue
 
 The tracking issue is the single place where a human links a project to a cavity of ngkarst.
-thkit finds it by an invisible marker in its text; its title is `thkit: links between Therion
-projects and ngkarst`.
+thkit finds it by an invisible marker in its text, not by its title. The title is `thkit : liens
+entre projets Therion et ngkarst` in French, and `thkit: links between Therion projects and
+ngkarst` in English.
 
-| Section | Content |
-|---|---|
-| `## Links` | one row per project: the cavity (its UUID or its address on ngkarst), the box `Do not publish`, the last run |
-| `## Proposals` | the cavities that thkit proposes; to accept one, write its cavity in the row of `## Links` |
-| `## State` | the last commit that thkit processed |
+| Section (English) | Section (French) | Content |
+|---|---|---|
+| `## Links` | `## Liens` | one row per project: the cavity (its UUID or its address on ngkarst), the box `Do not publish`, the last run |
+| `## Proposals` | `## Propositions` | the cavities that thkit proposes; to accept one, write its cavity in the row of `## Links` |
+| `## State` | `## État` | the last commit that thkit processed |
+
+The columns of the table are `thconfig`, `Cavity`, `Do not publish` and `Last run` in English, and
+`thconfig`, `Cavité`, `Ne pas publier` and `Dernier passage` in French. The rest of this guide
+uses the English names.
+
+thkit opens the issue in French. To open it in English, set `language = "en"` in the section
+`[tracking]` of `.thkit.toml`, or give `--language en` to `thkit link-init`. The option wins over
+the key. The language counts only when thkit opens the issue: an issue that exists keeps its
+language, and thkit reads and writes it in that language. To change the language of an issue,
+close it and run `thkit link-init` again. The words of the column of the last run (`ok`,
+`waiting`, `absent`) stay the same in both languages.
 
 Edit the cavity and the box `Do not publish` by hand: thkit keeps these cells. thkit writes the
 other cells, adds a row for a new project and marks `absent` the row of a project that has gone.

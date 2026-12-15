@@ -157,6 +157,7 @@ pub(crate) fn update(args: &UpdateArgs, out: &mut dyn Write) -> Result<(), Error
             store: &client,
             build: &mut build,
             repository: forge.repository(),
+            language: config.tracking.language.unwrap_or_default(),
             dry_run: args.dry_run,
         };
         engine.run(&targets(&corpus), head.as_deref(), &options)

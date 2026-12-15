@@ -64,8 +64,9 @@ failed, with an extract of the Therion log. The `Last run` column of the table d
 
 The last commit published moves only if every touched project is published. If one fails, the
 other projects are published, the command exits with the code 1, and the next pass tries again.
-This commit is its own line in the tracking issue (`Last published commit:`). `link-update` moves
-the last commit processed, and the two commands do not hide their changes from each other.
+This commit is its own line in the tracking issue (`Last published commit:`, or `Dernier commit
+publié :` in a French issue). `link-update` moves the last commit processed, and the two commands
+do not hide their changes from each other.
 
 ## `thkit check-pr`
 

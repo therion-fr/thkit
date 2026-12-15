@@ -42,6 +42,21 @@ erreur : Therion peut s'arrêter sur une erreur de données pendant la lecture. 
 La tâche sort en erreur s'il reste un `thconfig` oublié ou une différence de fichiers. Elle ne
 garde rien du dépôt contrôlé.
 
+## Langue de l'issue de suivi
+
+`thkit_forge::tracking::Language` (`Fr` par défaut, `En`) porte les libellés de l'issue : titre,
+introduction, titres de section, en-têtes de table, lignes de l'état (règles S-27, S-28, S-31).
+Le parseur lit la langue au premier titre de section. `Tracking::language` la garde, et `render`
+l'écrit : une issue existante reste dans sa langue. `sync` et `sync_with` reçoivent la langue
+d'une issue qu'ils ouvrent, et l'ignorent sinon. Pour ajouter une langue :
+
+1. Ajouter une valeur à `Language`, une constante `Labels` et la ligne de `Language::labels`.
+2. Ajouter la valeur à `Language::ALL` et à `FromStr`.
+3. Ajouter un test d'aller-retour, sur le modèle de `each_language_reads_back_what_it_writes`.
+
+Les états de la colonne « dernier passage » ne sont pas traduits : les moteurs de `link-update` et
+de `therion-update` les relisent comme des mots de machine (`ok `, `error:`, `absent`).
+
 ## Issue de suivi contre la forge : `tracking-trial`
 
 La tâche joue l'issue de suivi sur le dépôt d'essai privé `CDS74/thkit-essai` :
@@ -50,7 +65,8 @@ La tâche joue l'issue de suivi sur le dépôt d'essai privé `CDS74/thkit-essai
 GITEA_TOKEN=<jeton> cargo xtask tracking-trial CDS74/thkit-essai
 ```
 
-1. Le premier passage ouvre l'issue.
+1. Le premier passage ouvre l'issue, en anglais (`Language::En`) : les corrections de la tâche
+   écrivent les libellés anglais.
 2. La tâche corrige l'issue comme un humain : une cavité sur une ligne, la case `Do not publish`
    sur l'autre.
 3. Le deuxième passage relit l'issue, garde la correction et écrit les nouveaux états.

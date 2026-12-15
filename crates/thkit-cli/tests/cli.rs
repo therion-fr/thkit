@@ -293,6 +293,73 @@ fn link_init_dry_run_reports_and_writes_nothing() {
     );
 }
 
+/// `link-init` on a repository without issue, with the given `.thkit.toml` and arguments: the
+/// title and the description of the issue that it opens.
+fn opened_issue(name: &str, config: &str, extra: &[&str]) -> (String, String) {
+    use thkit_testkit::http::{MockServer, Reply};
+    let mut files = SURVEY.to_vec();
+    files.push((".thkit.toml", config));
+    let survey = Survey::new(name, &files);
+    let created = serde_json::json!({
+        "number": 7, "title": "thkit", "body": "<!-- thkit:tracking-issue v1 -->",
+        "html_url": "https://forge/o/r/issues/7", "updated_at": "t"
+    });
+    let forge = MockServer::start(vec![
+        Reply::json(200, BOT),
+        Reply::json(200, "[]"),
+        Reply::json(200, BOT),
+        Reply::json(200, "[]"),
+        Reply::json(200, BOT),
+        Reply::json(200, "[]"),
+        Reply::json(201, &created.to_string()),
+    ]);
+    let ngkarst = MockServer::start(vec![
+        Reply::json(200, CAVITIES),
+        Reply::json(200, NO_ENTRANCE),
+        Reply::json(200, r#"{"dossiers":[]}"#),
+        Reply::json(201, FOLDER),
+    ]);
+    let output = link(&survey, "link-init", extra, forge.url(), ngkarst.url());
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let requests = forge.finish();
+    let body: serde_json::Value = serde_json::from_str(&requests[6].body).unwrap();
+    (
+        body["title"].as_str().unwrap().to_owned(),
+        body["body"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[test]
+fn link_init_opens_the_issue_in_the_language_asked() {
+    let french = "[ngkarst]\nurl = \"https://scasse.ngkarst.example\"\n";
+    let with_key = |language: &str| format!("{french}[tracking]\nlanguage = \"{language}\"\n");
+
+    // Without any setting: French.
+    let (title, body) = opened_issue("lang-default", french, &[]);
+    assert_eq!(title, "thkit : liens entre projets Therion et ngkarst");
+    assert!(body.contains("## Liens"), "{body}");
+    // The key of `.thkit.toml`.
+    let (title, body) = opened_issue("lang-key", &with_key("en"), &[]);
+    assert_eq!(title, "thkit: links between Therion projects and ngkarst");
+    assert!(body.contains("## Links"), "{body}");
+    // The option wins over the key.
+    let (_, body) = opened_issue("lang-option", &with_key("en"), &["--language", "fr"]);
+    assert!(body.contains("## Liens"), "{body}");
+    let (_, body) = opened_issue("lang-option-en", french, &["--language", "en"]);
+    assert!(body.contains("## Links"), "{body}");
+}
+
+#[test]
+fn link_init_refuses_an_unknown_language() {
+    let output = Command::cargo_bin("thkit")
+        .unwrap()
+        .args(["link-init", "--language", "de"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("expected `fr` or `en`"));
+}
+
 #[test]
 fn link_init_writes_the_issue_and_the_folder_then_link_update_has_nothing_to_do() {
     use thkit_testkit::http::{MockServer, Reply};

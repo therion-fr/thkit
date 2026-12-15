@@ -8,6 +8,7 @@ mod gitea;
 pub mod tracking;
 
 pub use gitea::Gitea;
+pub use tracking::Language;
 
 /// An issue of the forge.
 #[derive(Debug, Clone, PartialEq, Eq)]

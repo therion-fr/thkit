@@ -20,3 +20,6 @@ caf = "caf"
 acces = "acces"
 createur = "createur"
 groupes = "groupes"
+# French labels of the tracking issue (`thkit_forge::tracking`): `projets`, `reste`.
+projets = "projets"
+reste = "reste"

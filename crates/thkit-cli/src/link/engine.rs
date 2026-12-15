@@ -5,8 +5,8 @@
 //! ngkarst, then writes the issue once. The issue is the source of truth: a failed write in
 //! ngkarst leaves a row that the next `link-update` brings back in line.
 
-use thkit_forge::Forge;
 use thkit_forge::tracking::{self, ABSENT, CavityRef, Proposal, SyncAction, Tracking};
+use thkit_forge::{Forge, Language};
 use thkit_ngkarst::{Cavity, Entrance};
 
 use super::clues::{Decision, Facts, candidates, decide, plain};
@@ -61,6 +61,8 @@ pub(crate) struct Engine<'a> {
     pub(crate) entrances: &'a mut dyn EntranceSource,
     /// The repository `owner/name`, for the references of the folders.
     pub(crate) repository: &'a str,
+    /// Language of the tracking issue, if the pass opens it.
+    pub(crate) language: Language,
     /// Write nothing (rule L-14).
     pub(crate) dry_run: bool,
     /// `true` if a path still exists in the repository: a `thconfig` that is no project any more
@@ -354,9 +356,10 @@ impl Engine<'_> {
         // An incomplete pass is played again: the commit does not move (rule L-27).
         let commit = if pass.summary.errors == 0 { head } else { None };
         let edits = pass.edits;
-        let synced = tracking::sync_with(self.forge, &pass.found, commit, |tracking| {
-            apply_edits(tracking, edits);
-        });
+        let synced =
+            tracking::sync_with(self.forge, &pass.found, commit, self.language, |tracking| {
+                apply_edits(tracking, edits);
+            });
         let (_, _, action) = match synced {
             Ok(done) => done,
             Err(error) => {
@@ -1055,6 +1058,7 @@ mod tests {
             ngkarst,
             entrances: &mut source,
             repository: REPO,
+            language: thkit_forge::Language::default(),
             dry_run,
             exists: &|path| path == EXISTING,
         }
@@ -1402,6 +1406,7 @@ mod tests {
             ngkarst,
             entrances: source,
             repository: REPO,
+            language: thkit_forge::Language::default(),
             dry_run,
             exists: &|path| path == EXISTING,
         }
