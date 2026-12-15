@@ -137,7 +137,8 @@ Vocabulaire :
   | Référence | Exemple |
   |---|---|
   | station de `equate`, `fix`, `-entrance` | `equate 1@b 2@c` |
-  | objet de `join`, de `select` | `join l1@b:end l2`, `select plan@b.grotte` |
+  | objet de `join`, de `select`, de `unselect` | `join l1@b:end l2`, `select plan@b.grotte` |
+  | chemin d'un `survey` seul, dans `select` et `unselect` | `select b.grotte` |
   | ligne de données d'un bloc `centreline` | `2@b 3 4.5 30 -8` |
   | ligne d'un bloc `map` | `s1@b` |
   | valeur de `-name` dans un `scrap` | `point 10 20 station -name 1@b` |

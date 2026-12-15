@@ -237,6 +237,14 @@ pub fn compare(
             .map_or_else(String::new, |(_, crc)| crc.clone());
         outputs.push((path.clone(), before.clone(), after));
     }
+    // An output that only the copy "after" holds changes the outputs too.
+    for (path, after) in &crcs[1] {
+        if !path.ends_with(&format!("{DATABASE}.crc"))
+            && !crcs[0].iter().any(|(other, _)| other == path)
+        {
+            outputs.push((path.clone(), String::new(), after.clone()));
+        }
+    }
     if earlier.is_empty() && later.is_empty() {
         return Err(CompareError::NoShot(corpus.shown(thconfig)));
     }

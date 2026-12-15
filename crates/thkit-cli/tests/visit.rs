@@ -157,7 +157,14 @@ fn fake_therion(folder: &TempTree, fake: Fake) -> String {
         Fake::NoShot => "echo 'From,To,Length(m)' > thkit-compare.csv\n".to_owned(),
         Fake::Silent => "exit 0\n".to_owned(),
     };
-    folder.write("therion", format!("#!/bin/sh\n{body}").as_bytes());
+    // The fake fails unless it gets the arguments of the comparator, and the envelope that
+    // loads the thconfig and exports the database.
+    let check = "case \"$*\" in \
+        '--reproducible-output --generate-output-crc thkit-compare.thconfig') ;; \
+        *) echo \"therion: unexpected arguments: $*\" > therion.log; exit 3;; esac\n\
+        grep -q '^input ' thkit-compare.thconfig && grep -q 'database' thkit-compare.thconfig \
+        || { echo 'therion: broken envelope' > therion.log; exit 4; }\n";
+    folder.write("therion", format!("#!/bin/sh\n{check}{body}").as_bytes());
     let path = folder.path("therion");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path.display().to_string()
