@@ -126,6 +126,8 @@ enum Fake {
     Different,
     /// The same shot, and an output whose CRC depends on the copy.
     OutputChanges,
+    /// The same shot, and an output that only the copy "after" holds.
+    OutputAfterOnly,
     /// It fails.
     Fails,
     /// It gives no shot.
@@ -153,11 +155,22 @@ fn fake_therion(folder: &TempTree, fake: Fake) -> String {
         Fake::OutputChanges => {
             format!("{}echo \"{by_copy}\" > out.pdf.crc\n", shot(applied))
         }
+        Fake::OutputAfterOnly => format!(
+            "{}case \"$PWD\" in */before*) ;; *) echo 2 > out.pdf.crc;; esac\n",
+            shot(applied)
+        ),
         Fake::Fails => "echo 'therion: error -- broken' > therion.log\nexit 1\n".to_owned(),
         Fake::NoShot => "echo 'From,To,Length(m)' > thkit-compare.csv\n".to_owned(),
         Fake::Silent => "exit 0\n".to_owned(),
     };
-    folder.write("therion", format!("#!/bin/sh\n{body}").as_bytes());
+    // The fake fails unless it gets the arguments of the comparator, and the envelope that
+    // loads the thconfig and exports the database.
+    let check = "case \"$*\" in \
+        '--reproducible-output --generate-output-crc thkit-compare.thconfig') ;; \
+        *) echo \"therion: unexpected arguments: $*\" > therion.log; exit 3;; esac\n\
+        grep -q '^input ' thkit-compare.thconfig && grep -q 'database' thkit-compare.thconfig \
+        || { echo 'therion: broken envelope' > therion.log; exit 4; }\n";
+    folder.write("therion", format!("#!/bin/sh\n{check}{body}").as_bytes());
     let path = folder.path("therion");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path.display().to_string()
@@ -196,6 +209,15 @@ fn compare_writes_only_if_the_centreline_stays() {
     assert!(ok, "{text}");
     assert!(
         text.contains("same centreline: 1 shots\n  changed out.pdf.crc 1 2\n"),
+        "{text}"
+    );
+    assert!(tree.path("b.th").is_file());
+
+    let tree = repository();
+    let (ok, text) = compared_move(&tree, Fake::OutputAfterOnly);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("same centreline: 1 shots\n  changed out.pdf.crc"),
         "{text}"
     );
     assert!(tree.path("b.th").is_file());

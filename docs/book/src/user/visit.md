@@ -71,7 +71,8 @@ the survey `cave`. The command fixes the definition, the name after `endsurvey`,
 reference that goes through the survey:
 
 - the stations of `equate`, `fix`, `-entrance`, and of the lines of a `centreline` block;
-- the objects of `join`, `select` and of the lines of a `map` block;
+- the objects of `join`, `select`, `unselect` and of the lines of a `map` block, and the path of
+  a survey alone in `select` and `unselect`;
 - the `-name` of a point of a scrap, and the value of `-survey`;
 - the station that places an image in `xtherion`.
 

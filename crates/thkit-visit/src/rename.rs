@@ -249,6 +249,8 @@ enum Reference {
     Object,
     /// `path`, the value of `-survey`.
     Survey,
+    /// `select` and `unselect`: `object@path`, or the path of a survey alone.
+    Selected,
 }
 
 impl Rename<'_> {
@@ -258,6 +260,8 @@ impl Rename<'_> {
         }
         match reference {
             Reference::Survey => self.rename_path(text, context),
+            Reference::Selected if !text.contains('@') => self.rename_path(text, context),
+            Reference::Selected => self.renamed(text, context, Reference::Station),
             Reference::Station | Reference::Object => {
                 let (name, rest) = text.split_once('@')?;
                 let (path, point) = match reference {
@@ -388,7 +392,7 @@ impl Visitor for Rename<'_> {
                 fixes.extend(objects.iter().map(|&index| (index, Reference::Object)));
             }
             Typed::Fix { station } => fixes.push((*station, Reference::Station)),
-            Typed::Select { object } => fixes.push((*object, Reference::Station)),
+            Typed::Select { object } => fixes.push((*object, Reference::Selected)),
             _ => {}
         }
         for option in &command.options {

@@ -229,3 +229,29 @@ fn renames_in_fix_and_in_the_data_of_a_centreline() {
          cave.th:5\n  -     1@b 3 1 1 1\n  +     1@bb 3 1 1 1\n"
     );
 }
+
+/// Therion 6.4.1 accepts the path of a survey alone in `select`: the rename follows it.
+#[test]
+fn renames_a_survey_alone_in_select() {
+    let tree = project();
+    tree.write(
+        "thconfig",
+        b"source cave.th\nselect b.part.cave\nunselect plan@part.cave\n",
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let plan = rename_survey(&corpus, "b.part.cave", "bb")
+        .unwrap()
+        .plan(&corpus)
+        .unwrap();
+    assert!(
+        plan.report()
+            .contains("thconfig:2\n  - select b.part.cave\n  + select bb.part.cave\n"),
+        "{}",
+        plan.report()
+    );
+    assert!(
+        !plan.report().contains("unselect plan@part.cave"),
+        "{}",
+        plan.report()
+    );
+}
