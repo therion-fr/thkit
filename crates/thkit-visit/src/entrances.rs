@@ -60,7 +60,9 @@ impl<'a> Exporter<'a> {
     /// # Errors
     ///
     /// A [`CompareError`] if the project is unknown, writes out of the repository, names a file
-    /// of the repository by an absolute path, if a copy fails, or if Therion fails.
+    /// of the repository by an absolute path, if a copy fails, if Therion fails, or
+    /// [`CompareError::NotGeoreferenced`] if the project has no coordinate system: Therion then
+    /// exports no model.
     pub fn entrances(&mut self, thconfig: &Path) -> Result<Vec<ProjectEntrance>, CompareError> {
         let corpus = self.corpus;
         let relative = thconfig
@@ -297,5 +299,54 @@ mod tests {
     #[test]
     fn a_model_without_entrance_gives_none() {
         assert_eq!(parse_kml("<kml><Folder></Folder></kml>"), []);
+    }
+
+    #[test]
+    fn a_project_without_a_coordinate_system_is_told_apart_from_a_failure() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use thkit_testkit::TempTree;
+
+        let tree = TempTree::new(
+            "not-georeferenced",
+            &[
+                ("a/c.th", b"survey c\nendsurvey\n"),
+                ("a/thconfig", b"source c.th\n"),
+            ],
+        );
+        let corpus = Corpus::load(tree.root(), &[tree.path("a/thconfig")]).unwrap();
+        let work = TempTree::new("not-georeferenced-work", &[]);
+        let fake = |name: &str, body: &str| {
+            let script = work.root().join(name);
+            std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Therion::Program(script)
+        };
+        // What Therion 6.4.1 does without `cs` and `fix`: a warning, exit code 0, no model.
+        let warns = fake(
+            "warns",
+            "echo 'therion: warning -- data not georeferenced -- unable to export KML file'",
+        );
+        let error = Exporter::new(&corpus, &warns, &work.root().join("w1"))
+            .entrances(&tree.path("a/thconfig"))
+            .unwrap_err();
+        assert!(matches!(error, CompareError::NotGeoreferenced), "{error}");
+        // A failure keeps its log, even if the warning comes first.
+        let fails = fake(
+            "fails",
+            "echo 'data not georeferenced'; echo 'therion: error -- no such file' >&2; exit 2",
+        );
+        let error = Exporter::new(&corpus, &fails, &work.root().join("w2"))
+            .entrances(&tree.path("a/thconfig"))
+            .unwrap_err();
+        assert!(
+            matches!(&error, CompareError::Therion { log, .. } if log.contains("no such file")),
+            "{error}"
+        );
+        // An exit code 0 without the warning and without model is still a failure.
+        let silent = fake("silent", "echo done");
+        let error = Exporter::new(&corpus, &silent, &work.root().join("w3"))
+            .entrances(&tree.path("a/thconfig"))
+            .unwrap_err();
+        assert!(matches!(error, CompareError::Therion { .. }), "{error}");
     }
 }

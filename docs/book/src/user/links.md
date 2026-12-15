@@ -46,13 +46,20 @@ of a Docker image.
 3. the entrances of the project, which Therion exports in WGS 84, against the entrances of ngkarst
    within 100 m.
 
+A project without a coordinate system (no `cs` and no `fix`) gives no entrance: Therion cannot
+export a position. `link-init` says `no entrance: the project is not georeferenced` and decides
+with the two other clues. This is not a failure of Therion.
+
 A name agrees with a cavity if their words are the same, without case, accents or separators, and
 without generic words such as `thconfig`, `topo`, `plan` or `gouffre`. A word that mixes letters
 and digits (`P9`, `A2`) is a code of cavity: two different codes never agree.
 
-- **One cavity, two kinds of clues at least, one of them a word of name or an entrance:**
-  `link-init` writes the link in the issue and creates the folder. A code such as `A2` alone is
-  not enough: the same code seen twice is not two clues.
+- **One cavity that stands clear of the others:** `link-init` writes the link in the issue and
+  creates the folder. The cavity needs two kinds of clues at least, one of them a word of name or
+  an entrance. A code such as `A2` alone is not enough: the same code seen twice is not two
+  clues. Each other candidate must have one kind of clue only, and two kinds less than the
+  cavity. A neighbour that only has an entrance within 100 m does not stop the link: the cavity
+  with its folder name, its export name and its entrance does.
 - **Any other case:** `link-init` writes its candidates in the issue, with the clues of each, and
   waits for a human. It creates no folder.
 

@@ -13,7 +13,7 @@ use thkit_parser::scan_repository;
 use thkit_visit::{Corpus, Exporter, Therion};
 
 use super::engine::{Engine, Mode, Summary, UpdateOptions};
-use super::{EntranceSource, ProjectInfo};
+use super::{EntranceSource, NoEntrances, ProjectInfo};
 use crate::Error;
 use crate::config::Config;
 use crate::transform::{absolute, work_folder};
@@ -187,7 +187,7 @@ struct TherionSource<'a> {
 }
 
 impl EntranceSource for TherionSource<'_> {
-    fn entrances(&mut self, project: &ProjectInfo) -> Result<Vec<Position>, String> {
+    fn entrances(&mut self, project: &ProjectInfo) -> Result<Vec<Position>, NoEntrances> {
         let thconfig = thkit_parser::paths::normalize(&self.root.join(&project.thconfig));
         self.exporter
             .entrances(&thconfig)
@@ -200,7 +200,10 @@ impl EntranceSource for TherionSource<'_> {
                     })
                     .collect()
             })
-            .map_err(|error| error.to_string())
+            .map_err(|error| match error {
+                thkit_visit::CompareError::NotGeoreferenced => NoEntrances::NotGeoreferenced,
+                other => NoEntrances::Failed(other.to_string()),
+            })
     }
 }
 

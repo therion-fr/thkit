@@ -66,6 +66,10 @@ pub enum CompareError {
     /// The project gives no shot: equal centrelines would prove nothing.
     #[error("{0} gives no shot: no comparison")]
     NoShot(String),
+    /// Therion ends without error but exports no model: it warns that the data are not
+    /// georeferenced (no `cs`, no `fix`), so there is no position to export.
+    #[error("the project is not georeferenced: Therion cannot export a position")]
+    NotGeoreferenced,
     /// Therion fails.
     #[error("Therion fails on the {side} copy:\n{log}")]
     Therion {
@@ -355,12 +359,21 @@ pub(crate) fn run_envelope(
             ),
         });
     }
+    // The console is the output of this run: the log file may be one that the repository keeps.
+    if run.success && run.console.contains(NOT_GEOREFERENCED) {
+        return Err(CompareError::NotGeoreferenced);
+    }
     let console = run.console;
     let log = std::fs::read_to_string(local.join("therion.log")).unwrap_or(console);
     let lines: Vec<&str> = log.lines().collect();
     let tail = lines[lines.len().saturating_sub(20)..].join("\n");
     Err(CompareError::Therion { side, log: tail })
 }
+
+/// What Therion 6.4.1 writes when a model cannot be exported for lack of a coordinate system
+/// (`therion: warning -- data not georeferenced -- unable to export KML file`). It exits with 0
+/// and writes no file.
+const NOT_GEOREFERENCED: &str = "data not georeferenced";
 
 /// The longest run of Therion (rule P-07). The program is killed a little later than the limit
 /// that `docker_command` gives to the container.

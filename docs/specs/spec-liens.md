@@ -55,24 +55,38 @@ Vocabulaire :
 
 - **L-08** L'outil lit les entrées d'un projet par une compilation de Therion dans une copie de
   travail, sans lire lui-même les commandes `fix` et `cs`. L'enveloppe (comme V-21) charge le
-  `thconfig` et ajoute `export model -fmt kml -o thkit-entrances.kml`. Chaque `Placemark` de
-  style `ThEntranceIcon` est une entrée : son nom et sa position (longitude, latitude, altitude).
-  Un projet sans entrée positionnée ne produit pas l'indice de coordonnées. Dans la copie, l'outil
-  retire les commandes `export` et `system` des fichiers de configuration du projet, et il lance
-  Therion sans `NGKARST_TOKEN` ni `GITEA_TOKEN` : le projet n'est pas de confiance.
-- **L-09** Une compilation qui échoue donne à la ligne le dernier passage `therion fails`. Elle
-  n'arrête pas le passage des autres projets. Sans les entrées, le projet ne reçoit jamais de lien
-  automatique : il reste en proposition.
+  `thconfig` et ajoute `export model -fmt kml -o thkit-entrances.kml`. Chaque `Placemark` de style
+  `ThEntranceIcon` est une entrée : son nom et sa position (longitude, latitude, altitude). Un
+  projet sans entrée positionnée ne produit pas l'indice de coordonnées. Un projet sans système de
+  coordonnées (ni `cs`, ni `fix`) n'exporte aucun modèle : Therion 6.4.1 écrit `data not
+  georeferenced -- unable to export KML file`, rend le code 0 et ne crée pas le fichier. L'outil le
+  reconnaît à ce message, sur la sortie de ce passage, et non dans un `therion.log` que le dépôt
+  garde. La ligne dit `no entrance: the project is not georeferenced`. Ce n'est pas un échec (L-09).
+  Le projet n'a pas de coordonnées, et la décision (L-11) se prend sur les autres indices. Dans la
+  copie, l'outil retire les commandes `export` et `system` des fichiers de configuration du projet,
+  et il lance Therion sans `NGKARST_TOKEN` ni `GITEA_TOKEN` : le projet n'est pas de confiance.
+- **L-09** Une compilation qui échoue (code de sortie non nul, délai dépassé, ou code 0 sans modèle
+  et sans l'avertissement de L-08) donne à la ligne le dernier passage `therion fails`. Elle
+  n'arrête pas le passage des autres projets. Après un échec, les entrées manquent : le projet ne
+  reçoit jamais de lien automatique, il reste en proposition.
 
 ## Décision de `link-init`
 
 - **L-10** `thkit link-init [--repo <répertoire>] [--dry-run]` traite chaque `thconfig` qui a un
   export actif et dont la ligne n'a ni cavité ni case « ne pas publier ». Il écrit les nouvelles
   lignes dans l'issue (S-33).
-- **L-11** Si une seule cavité est candidate, qu'au moins deux indices la désignent et que l'un
-  d'eux repose sur un mot de nom ou sur une entrée, et non sur un code seul, l'outil écrit le
-  lien. Un code comme `A2` est un numéro local : le même code vu deux fois n'est pas deux indices.
-  L'outil écrit le lien : la cellule « Cavity » reçoit l'uuid, et l'outil crée le dossier (L-15).
+- **L-11** L'outil écrit le lien d'un candidat si les trois conditions sont réunies :
+  1. au moins deux indices le désignent, et l'un d'eux repose sur un mot de nom ou sur une
+     entrée, et non sur un code seul ;
+  2. chaque autre candidat n'a qu'un seul indice ;
+  3. il compte au moins deux indices de plus que chacun d'eux.
+
+  Les candidats se comptent par genres d'indices (L-07). Il y a trois genres : avec les conditions
+  2 et 3, un candidat ne se lie contre un rival que s'il a les trois. Un rival qui ne repose que
+  sur une entrée à 100 m ou moins est un voisin de la bonne cavité, pas une seconde lecture du
+  nom. Un candidat seul remplit les conditions 2 et 3 sans rival. Un code comme `A2` est un numéro
+  local : le même code vu deux fois n'est pas deux indices. La cellule « Cavity » reçoit l'uuid,
+  et l'outil crée le dossier (L-15).
 - **L-12** Dans tous les autres cas, l'outil écrit une proposition (S-30) par candidat, au plus
   cinq, du plus d'indices au moins d'indices, puis par nom. Il ne crée aucun dossier. Le texte
   est ` → <uuid> (<nom de la cavité>) — <indices>`. Un `thconfig` sans candidat ne reçoit pas de

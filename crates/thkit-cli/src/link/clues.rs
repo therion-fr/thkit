@@ -101,7 +101,8 @@ impl Candidate {
 /// What to do with a `thconfig` (rules L-11 and L-12).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Decision {
-    /// One candidate, two kinds of clues at least, one of them not a code alone: write the link.
+    /// A candidate with two kinds of clues at least, one of them not a code alone, and no rival
+    /// that comes near: write the link.
     Link(Candidate),
     /// Wait for a human, with the best candidates.
     Propose(Vec<Candidate>),
@@ -209,16 +210,29 @@ pub(crate) fn decide(mut candidates: Vec<Candidate>) -> Decision {
             .then_with(|| left.name.cmp(&right.name))
             .then_with(|| left.uuid.cmp(&right.uuid))
     });
-    match candidates.len() {
-        0 => Decision::NoCandidate,
-        1 if candidates[0].strength() >= 2 && candidates[0].named => {
-            Decision::Link(candidates.remove(0))
-        }
-        _ => {
-            candidates.truncate(MAX_PROPOSALS);
-            Decision::Propose(candidates)
-        }
+    if candidates.is_empty() {
+        return Decision::NoCandidate;
     }
+    if leads(&candidates) {
+        return Decision::Link(candidates.remove(0));
+    }
+    candidates.truncate(MAX_PROPOSALS);
+    Decision::Propose(candidates)
+}
+
+/// The first candidate of the list, sorted by strength, is sure enough to be linked (rule L-11):
+/// it has two kinds of clues at least, one of them not a code alone, and every rival has one kind
+/// of clue only and two kinds less than it. A rival that rests on a lone entrance is a neighbour
+/// of the right cavity, not a second reading of the name.
+fn leads(candidates: &[Candidate]) -> bool {
+    let Some((first, rivals)) = candidates.split_first() else {
+        return false;
+    };
+    first.strength() >= 2
+        && first.named
+        && rivals
+            .iter()
+            .all(|rival| rival.strength() <= 1 && first.strength() >= rival.strength() + 2)
 }
 
 /// Great-circle distance between two positions, in metres (haversine).
@@ -347,6 +361,91 @@ mod tests {
         );
         assert_eq!(found.len(), 2);
         assert!(matches!(decide(found), Decision::Propose(list) if list.len() == 2));
+    }
+
+    /// A candidate with the first `kinds` kinds of clues: directory, export, entrance.
+    fn candidate(uuid: &str, kinds: usize, named: bool) -> Candidate {
+        Candidate {
+            uuid: uuid.to_owned(),
+            name: uuid.to_uppercase(),
+            clues: [
+                Clue::Directory("d".into()),
+                Clue::Export("e".into()),
+                Clue::Entrance(1),
+            ]
+            .into_iter()
+            .take(kinds)
+            .collect(),
+            named,
+        }
+    }
+
+    #[test]
+    fn a_candidate_with_three_clues_beats_a_neighbour_with_one() {
+        // The case of FLT12: its directory, its export and an entrance at 1 m, against a cavity
+        // whose entrance is 81 m away. 0.00073 degree of latitude is about 81 m.
+        let flt12 = cavity("u1", "FLT12");
+        let sd124 = cavity("u2", "SD124");
+        let found = candidates(
+            &facts(
+                "zone-2/FLT12/cavite.thconfig",
+                &["FLT12-plan", "FLT12"],
+                &[(45.0, 6.0)],
+            ),
+            &[flt12.clone(), sd124.clone()],
+            &[
+                entrance(&flt12, 45.00001, 6.0),
+                entrance(&sd124, 45.00073, 6.0),
+            ],
+        );
+        assert_eq!(found.len(), 2);
+        let Decision::Link(link) = decide(found) else {
+            panic!("a link is expected");
+        };
+        assert_eq!(link.uuid, "u1");
+        assert_eq!(
+            link.clue_text(),
+            "directory « FLT12 », export « FLT12-plan », export « FLT12 », entrance 1 m"
+        );
+    }
+
+    #[test]
+    fn two_kinds_of_clues_against_one_wait() {
+        // Two kinds less one is a gap of one: the rule asks for two.
+        let list = vec![candidate("a", 2, true), candidate("b", 1, true)];
+        assert!(matches!(decide(list), Decision::Propose(list) if list.len() == 2));
+    }
+
+    #[test]
+    fn candidates_with_as_many_clues_wait() {
+        let list = vec![candidate("a", 3, true), candidate("b", 3, true)];
+        assert!(matches!(decide(list), Decision::Propose(list) if list.len() == 2));
+    }
+
+    #[test]
+    fn a_rival_with_two_kinds_of_clues_makes_the_decision_wait() {
+        let list = vec![
+            candidate("a", 3, true),
+            candidate("b", 2, true),
+            candidate("c", 1, true),
+        ];
+        assert!(matches!(decide(list), Decision::Propose(list) if list.len() == 3));
+    }
+
+    #[test]
+    fn every_rival_must_be_far_behind() {
+        let list = vec![
+            candidate("a", 3, true),
+            candidate("b", 1, true),
+            candidate("c", 1, true),
+        ];
+        assert!(matches!(decide(list), Decision::Link(link) if link.uuid == "a"));
+    }
+
+    #[test]
+    fn a_candidate_that_rests_on_a_code_alone_does_not_beat_its_rivals() {
+        let list = vec![candidate("a", 3, false), candidate("b", 1, true)];
+        assert!(matches!(decide(list), Decision::Propose(_)));
     }
 
     #[test]

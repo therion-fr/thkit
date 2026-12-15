@@ -11,7 +11,8 @@ use std::path::PathBuf;
 
 use thkit_testkit::{TempTree, workspace_root};
 use thkit_visit::{
-    Compiler, Corpus, Exporter, SurveyRename, Therion, Verdict, compare, move_file, rename_survey,
+    CompareError, Compiler, Corpus, Exporter, SurveyRename, Therion, Verdict, compare, move_file,
+    rename_survey,
 };
 
 fn therion() -> Therion {
@@ -173,6 +174,28 @@ fn exports_the_entrances_in_wgs84_and_leaves_the_repository_alone() {
         std::fs::read_to_string(tree.path("a/thconfig")).unwrap(),
         config
     );
+}
+
+#[test]
+#[ignore = "runs Therion"]
+fn a_project_without_a_coordinate_system_is_not_georeferenced() {
+    // Therion 6.4.1 warns `data not georeferenced`, exits with 0 and writes no KML.
+    let data = "survey c\n  centreline\n    data normal from to length compass clino\n    \
+        0 1 10 0 0\n    station 0 \"E\" entrance\n  endcentreline\nendsurvey\n";
+    let tree = TempTree::new(
+        "not-georeferenced",
+        &[
+            ("a/c.th", data.as_bytes()),
+            ("a/thconfig", b"source c.th\n"),
+        ],
+    );
+    let corpus = Corpus::load(tree.root(), &[tree.path("a/thconfig")]).unwrap();
+    let work = TempTree::new("not-georeferenced-work", &[]);
+    let therion = therion();
+    let error = Exporter::new(&corpus, &therion, work.root())
+        .entrances(&tree.path("a/thconfig"))
+        .unwrap_err();
+    assert!(matches!(error, CompareError::NotGeoreferenced), "{error}");
 }
 
 #[test]

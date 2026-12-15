@@ -52,10 +52,20 @@ impl Ngkarst for Client {
     }
 }
 
+/// Why the entrances of a project are missing (rules L-08 and L-09).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NoEntrances {
+    /// The project has no coordinate system: Therion exports no position. The other clues stay
+    /// whole, so this is no failure.
+    NotGeoreferenced,
+    /// Therion fails, or something else stops the export, for this reason.
+    Failed(String),
+}
+
 /// Where the entrances of a project come from (rule L-08).
 pub(crate) trait EntranceSource {
-    /// The entrances of the project, in WGS 84, or the reason why Therion could not give them.
-    fn entrances(&mut self, project: &ProjectInfo) -> Result<Vec<Position>, String>;
+    /// The entrances of the project, in WGS 84, or the reason why they are missing.
+    fn entrances(&mut self, project: &ProjectInfo) -> Result<Vec<Position>, NoEntrances>;
 }
 
 /// Longest external reference that ngkarst takes (rule L-20).

@@ -10,7 +10,7 @@ use thkit_forge::tracking::{self, ABSENT, CavityRef, Proposal, SyncAction, Track
 use thkit_ngkarst::{Cavity, Entrance};
 
 use super::clues::{Decision, Facts, candidates, decide, plain};
-use super::{EntranceSource, MAX_REFERENCE, Ngkarst, ProjectInfo, reference, title};
+use super::{EntranceSource, MAX_REFERENCE, Ngkarst, NoEntrances, ProjectInfo, reference, title};
 use crate::Error;
 
 /// The command that runs the pass.
@@ -532,7 +532,16 @@ impl Engine<'_> {
         let known = pass.ngkarst_entrances.as_deref().unwrap_or_default();
         let (positions, therion_failed) = match self.entrances.entrances(project) {
             Ok(positions) => (positions, false),
-            Err(reason) => {
+            // No position to read, and nothing wrong: the project gives no coordinates clue
+            // (rule L-08).
+            Err(NoEntrances::NotGeoreferenced) => {
+                pass.summary.lines.push(format!(
+                    "{}: no entrance: the project is not georeferenced",
+                    project.thconfig
+                ));
+                (Vec::new(), false)
+            }
+            Err(NoEntrances::Failed(reason)) => {
                 pass.summary
                     .lines
                     .push(format!("{}: Therion fails: {reason}", project.thconfig));
@@ -796,7 +805,7 @@ mod tests {
 
     use super::{Edit, Engine, Mode, UpdateOptions, apply_edits};
     use crate::link::run::parse_name_status;
-    use crate::link::{EntranceSource, Ngkarst, ProjectInfo};
+    use crate::link::{EntranceSource, Ngkarst, NoEntrances, ProjectInfo};
 
     const REPO: &str = "o/r";
     const P9: &str = "0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09";
@@ -1021,7 +1030,7 @@ mod tests {
     struct Positions(Vec<Position>);
 
     impl EntranceSource for Positions {
-        fn entrances(&mut self, _: &ProjectInfo) -> Result<Vec<Position>, String> {
+        fn entrances(&mut self, _: &ProjectInfo) -> Result<Vec<Position>, NoEntrances> {
             Ok(self.0.clone())
         }
     }
@@ -1371,9 +1380,9 @@ mod tests {
     struct Failing(Vec<Position>, bool);
 
     impl EntranceSource for Failing {
-        fn entrances(&mut self, _: &ProjectInfo) -> Result<Vec<Position>, String> {
+        fn entrances(&mut self, _: &ProjectInfo) -> Result<Vec<Position>, NoEntrances> {
             if self.1 {
-                Err("therion not found".to_owned())
+                Err(NoEntrances::Failed("therion not found".to_owned()))
             } else {
                 Ok(self.0.clone())
             }
@@ -1619,6 +1628,71 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("Therion fails: therion not found"))
         );
+        assert_eq!(forge.tracking().links[0].last_run, "therion fails");
+    }
+
+    /// A source whose project has no coordinate system.
+    struct Unplaced;
+
+    impl EntranceSource for Unplaced {
+        fn entrances(&mut self, _: &ProjectInfo) -> Result<Vec<Position>, NoEntrances> {
+            Err(NoEntrances::NotGeoreferenced)
+        }
+    }
+
+    #[test]
+    fn a_project_without_a_coordinate_system_is_no_failure() {
+        // Two clues, the folder and the export: the link does not need the entrances.
+        let ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9")]);
+        let forge = Forges::default();
+        let summary = pass_with(
+            &forge,
+            &ngkarst,
+            &mut Unplaced,
+            &[project(P9_CONFIG, &["martel-p9"])],
+            &Mode::Init(Vec::new()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(summary.linked, 1, "{:?}", summary.lines);
+        assert!(summary.lines.iter().any(|line| {
+            line == &format!("{P9_CONFIG}: no entrance: the project is not georeferenced")
+        }));
+        assert!(
+            !summary
+                .lines
+                .iter()
+                .any(|line| line.contains("Therion fails"))
+        );
+
+        // With one clue only, the row waits as for any project, and it does not say that Therion
+        // failed.
+        let forge = Forges::default();
+        let summary = pass_with(
+            &forge,
+            &ngkarst,
+            &mut Unplaced,
+            &[project("zone/p9/thconfig", &["plan"])],
+            &Mode::Init(Vec::new()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(summary.waiting, 1, "{:?}", summary.lines);
+        assert_ne!(forge.tracking().links[0].last_run, "therion fails");
+
+        // A failure of Therion keeps the old rule: two clues do not link, the row says why.
+        let forge = Forges::default();
+        let mut broken = Failing(Vec::new(), true);
+        let summary = pass_with(
+            &forge,
+            &ngkarst,
+            &mut broken,
+            &[project(P9_CONFIG, &["martel-p9"])],
+            &Mode::Init(Vec::new()),
+            false,
+        )
+        .unwrap();
+        assert_eq!((summary.linked, summary.waiting), (0, 1));
         assert_eq!(forge.tracking().links[0].last_run, "therion fails");
     }
 
