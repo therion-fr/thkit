@@ -161,8 +161,15 @@ fn check_status(
         .output()
         .map_err(|error| text(&error))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     let after = forge.issue(number).map_err(|error| text(&error))?;
-    expect(output.status.success(), "thkit status succeeds")?;
+    expect(
+        output.status.success(),
+        &format!(
+            "thkit status succeeds (stderr: {})",
+            hide_token(&stderr, token)
+        ),
+    )?;
     expect(
         stdout.contains(&format!("tracking issue: #{number}"))
             && stdout.contains(&format!(
@@ -176,10 +183,19 @@ fn check_status(
         "thkit status changes nothing",
     )?;
     expect(
-        !stdout.contains(token),
+        !stdout.contains(token) && !stderr.contains(token),
         "thkit status does not show the token",
     )?;
     Ok(())
+}
+
+/// The text with every occurrence of the token replaced: a failure message must not show it.
+fn hide_token(text: &str, token: &str) -> String {
+    if token.is_empty() {
+        text.trim().to_owned()
+    } else {
+        text.replace(token, "<token>").trim().to_owned()
+    }
 }
 
 /// The projects of the survey, all in the same state.
@@ -195,5 +211,19 @@ fn expect(condition: bool, what: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("trial failed: {what}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hide_token;
+
+    #[test]
+    fn hides_the_token() {
+        assert_eq!(
+            hide_token("bad s3cret and s3cret\n", "s3cret"),
+            "bad <token> and <token>"
+        );
+        assert_eq!(hide_token("plain\n", ""), "plain");
     }
 }

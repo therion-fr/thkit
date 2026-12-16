@@ -199,6 +199,7 @@ fn run_therion(repository: &Repository, options: &Options) -> Result<Vec<Therion
     let work = std::env::temp_dir().join(format!("thkit-reader-check-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(work.join("results")).map_err(|error| error.to_string())?;
+    let _guard = WorkFolder(work.clone());
     let root = &repository.root;
     let projects: Vec<String> = repository
         .projects
@@ -264,8 +265,18 @@ fn run_therion(repository: &Repository, options: &Options) -> Result<Vec<Therion
             opened,
         });
     }
-    let _ = std::fs::remove_dir_all(&work);
     Ok(results)
+}
+
+/// Removes the work folder when it goes out of scope, on every path out of `run_therion`: the
+/// folder holds paths of the checked repository.
+struct WorkFolder(PathBuf);
+
+impl Drop for WorkFolder {
+    fn drop(&mut self) {
+        // A folder that stays in the temporary directory is not an error of the task.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn write_lines<'a>(path: &Path, lines: impl Iterator<Item = &'a String>) -> Result<(), String> {
@@ -463,8 +474,17 @@ rm -f "$trace" "/tmp/log.$index" "/tmp/out.$index"
 
 #[cfg(test)]
 mod tests {
-    use super::opened_for_reading;
+    use super::{WorkFolder, opened_for_reading};
     use std::path::Path;
+
+    #[test]
+    fn work_folder_is_removed_on_drop() {
+        let folder =
+            std::env::temp_dir().join(format!("thkit-work-folder-test-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("results")).unwrap();
+        drop(WorkFolder(folder.clone()));
+        assert!(!folder.exists());
+    }
 
     #[test]
     fn keeps_successful_reads_in_the_tree() {

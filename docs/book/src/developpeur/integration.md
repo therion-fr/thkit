@@ -32,6 +32,8 @@ La tâche fait trois contrôles :
 Le conteneur monte le dépôt en lecture seule et travaille sur un arbre de liens symboliques. Les
 fichiers de configuration y perdent leurs commandes `export` : Therion lit les données et
 n'écrit aucune sortie. Les croquis et les images (`.xvi`, `.png`…) sortent de la comparaison.
+La tâche supprime son dossier de travail `/tmp/thkit-reader-check-<pid>` dans tous les cas, échec
+compris : elle ne garde rien du dépôt contrôlé.
 
 Quand Therion échoue avant la fin de la lecture, la tâche compare seulement les fichiers qu'il a
 ouverts. Le bilan sépare deux cas : le lecteur signale un problème (inclusion manquante, par
@@ -71,7 +73,8 @@ GITEA_TOKEN=<jeton> cargo xtask tracking-trial CDS74/thkit-essai
    sur l'autre.
 3. Le deuxième passage relit l'issue, garde la correction et écrit les nouveaux états.
 4. Le troisième passage n'écrit rien.
-5. `thkit status` montre l'issue, ne la change pas et n'affiche pas le jeton.
+5. `thkit status` montre l'issue, ne la change pas et n'affiche le jeton ni sur stdout ni sur
+   stderr. Si la commande échoue, le message d'échec joint son stderr, sans le jeton.
 6. La tâche referme l'issue.
 
 Le jeton doit pouvoir écrire les issues du dépôt (portée `write:issue`). Si le dépôt a déjà une
