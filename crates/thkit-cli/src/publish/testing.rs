@@ -112,6 +112,10 @@ pub(crate) struct Fake {
     pub(crate) tree: TempTree,
     pub(crate) failing: Vec<&'static str>,
     pub(crate) compiled: Vec<String>,
+    /// The `therion.log` that a compilation leaves, if any.
+    pub(crate) log: Option<&'static str>,
+    /// The bytes of the model: by default, a header with a coordinate system.
+    pub(crate) model: Vec<u8>,
 }
 
 impl Fake {
@@ -120,7 +124,15 @@ impl Fake {
             tree: TempTree::new("publish", &[]),
             failing: Vec::new(),
             compiled: Vec::new(),
+            log: None,
+            model: Self::model_with(Some("epsg:2154")),
         }
+    }
+
+    /// A header of a 3D model, with a coordinate system or without.
+    pub(crate) fn model_with(cs: Option<&str>) -> Vec<u8> {
+        let title = cs.map_or_else(|| "cave".to_owned(), |cs| format!("cave\0{cs}"));
+        format!("Survex 3D Image File\nv8\n{title}\n@0\n").into_bytes()
     }
 }
 
@@ -132,13 +144,22 @@ impl Build for Fake {
         }
         let folder = thconfig.rsplit_once('/').map_or("", |(folder, _)| folder);
         let mut outputs = Vec::new();
-        for name in ["plan.pdf", "cave.lox", "plan.xvi", "thkit-model.3d"] {
+        let mut names = vec!["plan.pdf", "cave.lox", "plan.xvi", "thkit-model.3d"];
+        if self.log.is_some() {
+            names.push("therion.log");
+        }
+        for name in names {
             let relative = format!("{folder}/{name}");
-            self.tree.write(&relative, b"content");
+            let bytes: &[u8] = match name {
+                "thkit-model.3d" => &self.model,
+                "therion.log" => self.log.unwrap_or_default().as_bytes(),
+                _ => b"content",
+            };
+            self.tree.write(&relative, bytes);
             outputs.push(Produced {
                 path: self.tree.path(&relative),
                 relative,
-                size: 7,
+                size: bytes.len() as u64,
             });
         }
         Ok(Built {

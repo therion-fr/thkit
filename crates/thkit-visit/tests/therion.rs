@@ -223,3 +223,48 @@ fn compiles_a_public_sample_and_lists_its_outputs() {
     // The sample of the repository got no file.
     assert!(!corpus.root.join("thkit-model.3d").exists());
 }
+
+/// The model of a compilation, read by its header.
+fn model_header(name: &str, thconfig: &str, data: &str) -> thkit_visit::ModelHeader {
+    let tree = TempTree::new(
+        name,
+        &[
+            ("a/c.th", data.as_bytes()),
+            ("a/thconfig", thconfig.as_bytes()),
+        ],
+    );
+    let corpus = Corpus::load(tree.root(), &[tree.path("a/thconfig")]).unwrap();
+    let work = TempTree::new(&format!("{name}-work"), &[]);
+    let therion = therion();
+    let mut compiler = Compiler::new(&corpus, &therion, &work.root().join("w"));
+    let result = compiler.compile(&tree.path("a/thconfig")).unwrap();
+    let model = result
+        .outputs
+        .iter()
+        .find(|output| output.name() == thkit_visit::MODEL)
+        .unwrap();
+    thkit_visit::read_model_header(&std::fs::read(&model.path).unwrap()).unwrap()
+}
+
+#[test]
+#[ignore = "runs Therion"]
+fn the_model_of_a_georeferenced_project_names_its_coordinate_system() {
+    let data = "encoding utf-8\nsurvey c -title \"C\"\n  centreline\n    cs EPSG:32631\n    \
+        fix 0 330000 5070000 500\n    data normal from to length compass clino\n    \
+        0 1 10 0 0\n  endcentreline\nendsurvey\n";
+    let header = model_header("header-cs", "source c.th\ncs EPSG:32631\n", data);
+    assert_eq!(header.version, "v8");
+    // Therion 6.4.1 writes the system in lower case.
+    assert_eq!(header.cs.as_deref(), Some("epsg:32631"), "{header:?}");
+    assert!(header.has_relief_cs());
+}
+
+#[test]
+#[ignore = "runs Therion"]
+fn the_model_of_a_project_without_a_coordinate_system_has_no_relief() {
+    let data = "survey c\n  centreline\n    data normal from to length compass clino\n    \
+        0 1 10 0 0\n  endcentreline\nendsurvey\n";
+    let header = model_header("header-no-cs", "source c.th\n", data);
+    assert_eq!(header.version, "v8");
+    assert!(!header.has_relief_cs(), "{header:?}");
+}

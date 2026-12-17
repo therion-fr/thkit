@@ -66,17 +66,36 @@ Vocabulaire :
 
 ## Dépôt des sorties
 
-- **P-10** Le tableau ci-dessous dit ce que l'outil fait d'une sortie selon son extension.
+- **P-10** Le tableau ci-dessous dit ce que l'outil fait d'une sortie selon son extension. L'outil
+  envoie toujours un type : il aligne ces types sur ceux du worker de ngkarst, pour que le lecteur
+  trouve les mêmes documents par les deux chemins.
 
   | Extension | Action |
   |---|---|
-  | `.xvi`, `.log`, `.crc`, `thkit-*` hors `thkit-model.3d` | ignorée, jamais citée |
+  | `.xvi`, `.crc`, `thkit-*` hors `thkit-model.3d` | ignorée, jamais citée |
+  | `.log` | ignorée, sauf le journal de la compilation (P-10a) |
   | `.pdf`, `.svg`, `.png` | déposée, type `topographie` |
   | `.kml`, `.kmz` | déposée, type `topographie_kml` |
-  | `.lox`, `.3d` | déposée, type `topo_logiciel` |
+  | `.lox`, `.3d`, `.th`, `.th2`, `.thconfig`, `.tro`, `.trox`, `.xtb` | déposée, type `topo_logiciel` |
   | `.html`, `.htm`, `.xhtml` | écartée : format refusé par ngkarst |
-  | autre | déposée sans type : ngkarst en propose un, ou la refuse |
+  | autre (`.plt`, `.dxf`, `.csv`, `.txt`, `.sql`, `.zip`…) | déposée, type `autre` |
 
+  `.plt` et `.dxf` vont en `autre` : le type `topo_logiciel` de l'API refuse ces extensions.
+- **P-10a** L'outil dépose le `therion.log` du répertoire du `thconfig`, sous ce nom, en type
+  `autre`, si le journal porte au moins une ligne avec le mot `warning` (sans tenir compte de la
+  casse). Sans avertissement, il ne dépose pas le journal. Le journal déposé ne compte pas pour la
+  règle `nothing to deposit` de P-13.
+- **P-10b** L'outil dépose 200 sorties au plus par projet, dans l'ordre des chemins. Le modèle
+  compte dans ce total, le journal non. Une sortie au-delà est écartée avec la raison
+  `too many outputs` : P-16 la cite. Le plafond n'écarte jamais le modèle ni le journal.
+- **P-10c** Après la compilation, l'outil lit l'en-tête du modèle : la signature
+  `Survex 3D Image File`, la ligne de version, puis la ligne du titre, que suit `\0` et le système
+  de coordonnées. Si le système de coordonnées manque ou n'a pas la forme `EPSG:<n>` ou `ESRI:<n>`
+  (en majuscules ou en minuscules : Therion écrit `epsg:<n>`), le relief du modèle sera sans
+  objet : ngkarst le crée par un traitement `relief`, et la visionneuse garde un sol plat sans
+  système de coordonnées. Ce n'est pas une erreur du projet. `check-pr` avertit, sans échouer
+  (comme P-24), et le rapport de `therion-update` le dit sur la ligne du projet. L'outil ne lance
+  pas TerrainTool et ne dépose pas de relief : l'API refuse ce type dérivé.
 - **P-11** Une sortie de plus de 20 Mo (20 × 1 048 576 octets) est écartée sans essai : la taille
   maximale d'un compte de service dans un dossier (CDS74/ngkarst#728). Une sortie que ngkarst
   refuse (code 400, 413, 415 ou 422) est écartée aussi. Un autre échec (401, 403, 404, 409, 5xx,
@@ -84,13 +103,14 @@ Vocabulaire :
   l'issue de suivi la cite (P-16).
 - **P-12** Deux sorties de même nom s'écrivent avec leur chemin relatif à la racine du dépôt, où
   `/` devient `_`.
-- **P-13** L'ordre est : lister le contenu du dossier, déposer toutes les nouvelles sorties, puis
-  supprimer les documents que la liste avait donnés. Un échec de dépôt (autre qu'un refus de
-  ngkarst) arrête le projet **avant** toute suppression : le dossier garde ses anciennes sorties et
-  les dépôts déjà faits. Un nouveau passage liste alors l'ancien et le partiel, dépose, et
-  supprime tout ce qui précède : il ne laisse aucun doublon. Si aucune sortie n'est déposée (toutes
-  écartées), le projet échoue avec `nothing to deposit` et le dossier garde ses documents : un
-  dossier ne reste jamais vide après un passage qui a échoué.
+- **P-13** L'ordre est : lister le contenu du dossier, déposer toutes les nouvelles sorties (le
+  modèle `.3d` en premier), puis supprimer les documents que la liste avait donnés. Un échec de
+  dépôt (autre qu'un refus de ngkarst) arrête le projet **avant** toute suppression : le dossier
+  garde ses anciennes sorties et les dépôts déjà faits. Un nouveau passage liste alors l'ancien et
+  le partiel, dépose, et supprime tout ce qui précède : il ne laisse aucun doublon. Si aucune sortie
+  n'est déposée (toutes écartées, le journal ne comptant pas), le projet échoue avec
+  `nothing to deposit` et le dossier garde ses documents : un dossier ne reste jamais vide après un
+  passage qui a échoué.
 - **P-14** Le dossier garde son uuid. L'outil ne le crée, ne le déplace ni ne le supprime. Une
   compilation qui échoue laisse le dossier intact (P-13).
 - **P-15** Un dépôt ou une suppression ne se rejoue pas après une erreur de transport (L-18) : on
@@ -105,8 +125,10 @@ Vocabulaire :
   son rapport dans un **commentaire unique** de l'issue de suivi. Le commentaire porte le marqueur
   `<!-- thkit:therion-update -->` sur sa première ligne. L'outil le réécrit à chaque passage qui
   traite un projet. Le rapport dit, par projet :
-  - `published <n> documents, deleted <m> previous`, suivi de `discarded:` et des sorties
-    écartées avec leur raison (P-11) ;
+  - `published <n> documents, deleted <m> previous, <k> warnings`, où `<k>` est le nombre de
+    lignes d'avertissement du journal (P-10a), suivi de `discarded:` et des sorties écartées avec
+    leur raison (P-10b, P-11) ;
+  - `relief not applicable` si le modèle n'a pas de système de coordonnées utilisable (P-10c) ;
   - `compile fails` ou `publish fails`, suivis d'un extrait du journal, dans un bloc de code :
     la première erreur de MetaPost ou de TeX avec son contexte (P-09), puis les 8 premières lignes
     qui portent `error`, sinon, s'il n'y a pas d'erreur de MetaPost ni de TeX, les 8 dernières
@@ -129,8 +151,9 @@ Vocabulaire :
 - **P-18** Les projets touchés se publient tous, même si l'un échoue. Quand un projet échoue, la
   commande sort avec le code 1, après avoir écrit le rapport (P-16).
 - **P-19** `--dry-run` compile les projets touchés et affiche, pour chacun, les sorties qu'il
-  déposerait, celles qu'il écarterait et le nombre de documents qu'il supprimerait. Il n'écrit ni
-  dans ngkarst, ni dans l'issue. Il sort avec le code 1 si une compilation échoue.
+  déposerait, celles qu'il écarterait, le nombre d'avertissements du journal et le nombre de
+  documents qu'il supprimerait. Il n'écrit ni dans
+  ngkarst, ni dans l'issue. Il sort avec le code 1 si une compilation échoue.
 - **P-20** Un second passage sans changement depuis le dernier commit publié ne touche aucun
   projet et n'écrit rien.
 
@@ -153,8 +176,8 @@ Vocabulaire :
   dans les commentaires de la PR : il réécrit le commentaire trouvé, sinon il en crée un. Un échec
   d'écriture du commentaire est écrit sur la sortie d'erreur : il ne change ni le code de sortie ni
   les lignes affichées. Le rapport dit, par projet : la compilation (réussie ou l'erreur), les
-  `.xvi` périmés, les sorties que ngkarst écarterait (P-10, P-11 : sans essai sur ngkarst), et le
-  lien (cavité, « ne pas publier » ou aucun).
+  `.xvi` périmés, les sorties que ngkarst écarterait (P-10, P-11 : sans essai sur ngkarst), le
+  relief sans objet (P-10c), et le lien (cavité, « ne pas publier » ou aucun).
 - **P-26** `--dry-run` affiche le rapport au lieu de l'écrire dans la PR. Les codes de sortie
   restent ceux de P-22 et P-23.
 

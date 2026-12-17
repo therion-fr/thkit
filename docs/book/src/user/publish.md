@@ -46,21 +46,45 @@ image. In the image of thkit, the default works.
 |---|---|
 | `.pdf`, `.svg`, `.png` | deposited, type `topographie` |
 | `.kml`, `.kmz` | deposited, type `topographie_kml` |
-| `.lox`, `.3d` | deposited, type `topo_logiciel` |
-| `.xvi`, `.log`, `.crc` | not deposited, not reported |
+| `.lox`, `.3d`, `.th`, `.th2`, `.thconfig`, `.tro`, `.trox`, `.xtb` | deposited, type `topo_logiciel` |
+| `.xvi`, `.crc` | not deposited, not reported |
+| `therion.log` | deposited if it has a warning (see below), else not deposited |
 | `.html` | discarded: ngkarst refuses this format |
 | a file of more than 20 MB | discarded: a folder takes no more from a service account |
-| any other file | deposited without a type: ngkarst proposes one, or refuses it |
+| any other file (`.plt`, `.dxf`, `.csv`, `.txt`, `.zip`…) | deposited, type `autre` |
 
-The model that thkit adds is deposited as `<folder of the thconfig>.3d`. A file that ngkarst
+thkit always sends a type. The types are the ones that the worker of ngkarst gives to the outputs
+of a compiled zip, so the reader finds the same documents by both ways. `.plt` and `.dxf` are
+`autre`: the type `topo_logiciel` of the API refuses them.
+
+The model that thkit adds is deposited first, as `<folder of the thconfig>.3d`. A file that ngkarst
 refuses is discarded and named in the report. It is not an error. Two outputs with one name keep
 their path in their name, with `_` for `/`.
 
+A project deposits 200 outputs at most, the model included. Each output after the 200th is
+discarded with the reason `too many outputs`. The limit never discards the model or the log.
+
+### The log and the warnings
+
+thkit deposits the `therion.log` of the folder of the `thconfig`, with the type `autre`, if the log
+has at least one line with the word `warning` (in any case). Without a warning, thkit does not
+deposit the log. The log does not count as an output: a pass that deposits only the log fails with
+`nothing to deposit`. The report gives the number of warnings of each project.
+
+### The relief of the model
+
+ngkarst lays a model on a relief only if the header of the model names a coordinate system, as
+`EPSG:<n>` or `ESRI:<n>`. thkit reads this header after the compilation. If the system is missing,
+the report says `relief not applicable`, and `check-pr` warns. This is not an error. To get the
+relief, add a `cs` command to the project. thkit does not run TerrainTool and does not deposit a
+relief: ngkarst makes it.
+
 ### The report and the commit published
 
-`therion-update` writes one comment on the tracking issue, and rewrites it at each pass that
-works on a project. For each project it says what it published, what it discarded, or why it
-failed, with an extract of the Therion log. The `Last run` column of the table does not change.
+`therion-update` writes one comment on the tracking issue, and rewrites it at each pass that works
+on a project. For each project it says what it published (with the number of warnings of the log),
+what it discarded, or why it failed, with an extract of the Therion log. The `Last run` column of
+the table does not change.
 
 When MetaPost or TeX writes an error (a line that starts with `! `), the extract starts with the
 first one, with its context, and says how many errors the log holds:
@@ -102,10 +126,11 @@ cases (`--pr` is required, `--repo`, `--therion` and `--docker-image` work as ab
   command compares the bytes: two compilations of one project give the same `.xvi`. Compile the
   project again and commit the new file.
 
-The command warns, and does not fail, for a project that has an export and no link: the project
-has no cavity, or no row in the tracking issue. The comment also lists the outputs that ngkarst
-would refuse, and the link of each project. The comment is the same one at each push. A pull
-request that touches no project gets no comment. `--dry-run` shows the report and writes nothing.
+The command warns, and does not fail, for a project that has an export and no link: the project has
+no cavity, or no row in the tracking issue. The comment also lists the outputs that ngkarst would
+refuse, the models whose relief is not applicable, and the link of each project. The comment is the
+same one at each push. A pull request that touches no project gets no comment. `--dry-run` shows the
+report and writes nothing.
 
 ## Workflows for a survey repository
 

@@ -15,15 +15,18 @@ pub struct Document {
     pub title: String,
 }
 
-/// The type that a deposit asks for (rule P-10). `None` leaves ngkarst to propose one.
+/// The type that a deposit asks for (rule P-10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UploadKind {
     /// `topographie`: PDF, SVG, PNG.
     Survey,
     /// `topographie_kml`: KML, KMZ.
     SurveyKml,
-    /// `topo_logiciel`: LOX, 3D.
+    /// `topo_logiciel`: LOX, 3D, and the files of Therion (`.th`, `.th2`, `.thconfig`, `.tro`,
+    /// `.trox`, `.xtb`).
     SurveySoftware,
+    /// `autre`: any other output, and the log of the compilation.
+    Other,
 }
 
 impl UploadKind {
@@ -32,6 +35,7 @@ impl UploadKind {
             Self::Survey => "topographie",
             Self::SurveyKml => "topographie_kml",
             Self::SurveySoftware => "topo_logiciel",
+            Self::Other => "autre",
         }
     }
 }
@@ -89,13 +93,10 @@ impl Client {
         folder: &str,
         name: &str,
         bytes: &[u8],
-        kind: Option<UploadKind>,
+        kind: UploadKind,
     ) -> Result<Document, Error> {
         let path = format!("/api/v1/cavites/{cavity}/documents");
-        let mut fields = vec![("dossier", folder), ("titre", name)];
-        if let Some(kind) = kind {
-            fields.push(("type", kind.code()));
-        }
+        let fields = [("dossier", folder), ("titre", name), ("type", kind.code())];
         let (content_type, body) = multipart(&fields, name, bytes);
         let answer = self.write(&path, &Call::Multipart(&content_type, &body))?;
         crate::folders::decode(&path, &answer)
@@ -204,19 +205,24 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_no_known_kind_is_deposited_as_autre() {
+        let server =
+            MockServer::start(vec![Reply::json(201, r#"{"uuid":"4f11","titre":"a.csv"}"#)]);
+        client(&server)
+            .upload_document(CAVITY, FOLDER, "a.csv", b"1,2", UploadKind::Other)
+            .unwrap();
+        let requests = server.finish();
+        assert!(requests[0].body.contains("name=\"type\"\r\n\r\nautre\r\n"));
+    }
+
+    #[test]
     fn deposits_a_file_in_the_folder() {
         let server = MockServer::start(vec![Reply::json(
             201,
             r#"{"uuid":"4f10","titre":"plan.pdf","extra":1}"#,
         )]);
         let document = client(&server)
-            .upload_document(
-                CAVITY,
-                FOLDER,
-                "plan.pdf",
-                b"%PDF-body",
-                Some(UploadKind::Survey),
-            )
+            .upload_document(CAVITY, FOLDER, "plan.pdf", b"%PDF-body", UploadKind::Survey)
             .unwrap();
         assert_eq!(document.uuid, "4f10");
         let requests = server.finish();
@@ -245,7 +251,7 @@ mod tests {
             Reply::json(201, r#"{"uuid":"4f10","titre":"x"}"#),
         ]);
         let error = client(&server)
-            .upload_document(CAVITY, FOLDER, "x.pdf", b"x", None)
+            .upload_document(CAVITY, FOLDER, "x.pdf", b"x", UploadKind::Other)
             .unwrap_err();
         assert!(matches!(error, Error::Api { status: 503, .. }), "{error}");
         assert_eq!(requests_after_a_pause(&server), 1);
@@ -258,7 +264,7 @@ mod tests {
             Reply::json(201, r#"{"uuid":"4f10","titre":"x"}"#),
         ]);
         let document = client(&server)
-            .upload_document(CAVITY, FOLDER, "x.pdf", b"x", None)
+            .upload_document(CAVITY, FOLDER, "x.pdf", b"x", UploadKind::Other)
             .unwrap();
         assert_eq!(document.uuid, "4f10");
         assert_eq!(server.finish().len(), 2);

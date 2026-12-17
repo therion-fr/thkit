@@ -24,7 +24,7 @@ pub(crate) trait Store {
         folder: &str,
         name: &str,
         bytes: &[u8],
-        kind: Option<UploadKind>,
+        kind: UploadKind,
     ) -> Result<Document, Error>;
     fn delete_document(&self, document: &str) -> Result<(), Error>;
 }
@@ -42,7 +42,7 @@ impl Store for thkit_ngkarst::Client {
         folder: &str,
         name: &str,
         bytes: &[u8],
-        kind: Option<UploadKind>,
+        kind: UploadKind,
     ) -> Result<Document, Error> {
         Self::upload_document(self, cavity, folder, name, bytes, kind)
     }

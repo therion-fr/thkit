@@ -338,7 +338,7 @@ impl Engine<'_> {
             Ok(built) => built,
             Err(error) => return Outcome::failure(thconfig, "compile fails", &error),
         };
-        let plan = outputs::plan(thconfig, &built.outputs);
+        let plan = outputs::inspect(thconfig, &built.outputs);
         let existing = match self.store.folder_documents(cavity, &folder.uuid) {
             Ok(documents) => documents,
             Err(error) => {
@@ -383,7 +383,8 @@ impl Engine<'_> {
                 .store
                 .upload(cavity, folder, &deposit.name, &bytes, deposit.kind)
             {
-                Ok(_) => deposited += 1,
+                // The log is no output of the project: it does not save a pass (rule P-13).
+                Ok(_) => deposited += usize::from(!deposit.journal),
                 Err(error) if refuses_the_file(&error) => {
                     refused.push(format!(
                         "`{}` (refused by ngkarst)",
@@ -422,11 +423,20 @@ impl Engine<'_> {
                 &format!("cannot delete {}", not_deleted.join("; ")),
             );
         }
-        let mut line = format!("{thconfig}: published {deposited} documents, deleted {deleted}");
+        let warnings = plan.warnings;
+        let mut line = format!(
+            "{thconfig}: published {deposited} documents, deleted {deleted} previous, \
+             {warnings} warnings"
+        );
         let mut markdown = format!(
-            "- `{}`: published {deposited} documents, deleted {deleted} previous",
+            "- `{}`: published {deposited} documents, deleted {deleted} previous, \
+             {warnings} warnings",
             code_safe(thconfig)
         );
+        if plan.relief_missing {
+            line.push_str(", relief not applicable");
+            markdown.push_str(", relief not applicable");
+        }
         if !refused.is_empty() {
             let names = refused.join(", ");
             let _ = write!(line, ", discarded {names}");
@@ -458,6 +468,10 @@ fn dry_report(thconfig: &str, plan: &Plan, existing: usize) -> Outcome {
             .map(|d| format!("`{}` ({})", code_safe(&d.name), d.reason))
             .collect();
         let _ = write!(line, ", discard {}", discarded.join(", "));
+    }
+    let _ = write!(line, ", {} warnings", plan.warnings);
+    if plan.relief_missing {
+        line.push_str(", relief not applicable");
     }
     Outcome {
         markdown: String::new(),
@@ -564,7 +578,7 @@ mod tests {
             _: &str,
             name: &str,
             _: &[u8],
-            _: Option<UploadKind>,
+            _: UploadKind,
         ) -> Result<Document, NgkError> {
             self.calls.borrow_mut().push(format!("upload {name}"));
             if let Some(status) = self.fail_deposit.get(name) {
@@ -636,9 +650,9 @@ mod tests {
         assert_eq!(
             store.calls(),
             [
+                "upload A.3d",
                 "upload plan.pdf",
                 "upload cave.lox",
-                "upload A.3d",
                 "delete old-old.pdf"
             ]
         );
@@ -764,8 +778,9 @@ mod tests {
         let mut build = Fake::new();
         let first = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
         assert_eq!(first.failed, 1);
-        // The folder holds the old document and the one that the first pass deposited.
-        assert_eq!(store.documents.borrow().len(), 2);
+        // The folder holds the old document and the two that the first pass deposited: the model
+        // leads, then `plan.pdf`; `cave.lox` fails.
+        assert_eq!(store.documents.borrow().len(), 3);
         // ngkarst is back: the commit did not move, so the next pass publishes the project again.
         store.fail_deposit.clear();
         let options = Options {
@@ -805,6 +820,83 @@ mod tests {
     }
 
     #[test]
+    fn the_log_with_warnings_is_deposited_and_counted() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let store = Memory::with_folders(&[(A, CAVITY)]);
+        let mut build = Fake::new();
+        build.log = Some("therion: warning -- one\nfine\nWARNING two\n");
+        let summary = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        assert_eq!(summary.failed, 0);
+        // The log goes last, after the outputs.
+        assert_eq!(store.calls().last().unwrap(), "upload therion.log");
+        let report = forge.report().unwrap();
+        assert!(
+            report.contains("published 3 documents, deleted 0 previous, 2 warnings"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn a_log_without_warning_is_not_deposited() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let store = Memory::with_folders(&[(A, CAVITY)]);
+        let mut build = Fake::new();
+        build.log = Some("all fine\n");
+        run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        assert!(!store.calls().contains(&"upload therion.log".to_owned()));
+        let report = forge.report().unwrap();
+        assert!(report.contains("0 warnings"), "{report}");
+    }
+
+    #[test]
+    fn the_log_does_not_save_a_pass_without_another_deposit() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let mut store = Memory::with_folders(&[(A, CAVITY)]).holding(&["old.pdf"]);
+        for name in ["plan.pdf", "cave.lox", "A.3d"] {
+            store.fail_deposit.insert(name, 415);
+        }
+        let mut build = Fake::new();
+        build.log = Some("warning\n");
+        let summary = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        assert_eq!(summary.failed, 1);
+        assert!(
+            summary.lines[0].contains("nothing to deposit"),
+            "{:?}",
+            summary.lines
+        );
+        // The old document stays, and nothing is deleted.
+        assert!(!store.calls().iter().any(|call| call.starts_with("delete")));
+        assert_eq!(forge.tracking().last_published, None);
+    }
+
+    #[test]
+    fn a_model_without_a_coordinate_system_says_that_the_relief_is_not_applicable() {
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let store = Memory::with_folders(&[(A, CAVITY)]);
+        let mut build = Fake::new();
+        build.model = Fake::model_with(None);
+        let summary = run(&forge, &store, &mut build, &changed(&[A]), false).unwrap();
+        // The model is deposited, and the pass is not an error.
+        assert_eq!(summary.failed, 0);
+        assert!(store.calls().contains(&"upload A.3d".to_owned()));
+        assert!(summary.lines[0].contains("relief not applicable"));
+        let report = forge.report().unwrap();
+        assert!(report.contains("relief not applicable"), "{report}");
+        // With a coordinate system, nothing is said.
+        let forge = Forges::with_rows(&[(A, Some(CAVITY), false, "ok")]);
+        let mut build = Fake::new();
+        run(
+            &forge,
+            &Memory::with_folders(&[(A, CAVITY)]),
+            &mut build,
+            &changed(&[A]),
+            false,
+        )
+        .unwrap();
+        assert!(!forge.report().unwrap().contains("relief"));
+    }
+
+    #[test]
     fn a_folder_on_another_cavity_or_missing_is_an_error_of_the_project() {
         let forge = two_rows();
         let store = Memory::with_folders(&[(A, OTHER)]);
@@ -833,6 +925,11 @@ mod tests {
             summary.lines
         );
         assert!(summary.lines[0].contains("delete 1"), "{:?}", summary.lines);
+        assert!(
+            summary.lines[0].contains("0 warnings"),
+            "{:?}",
+            summary.lines
+        );
     }
 
     #[test]

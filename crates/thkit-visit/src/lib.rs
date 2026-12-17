@@ -10,6 +10,7 @@
 //! - [`comparator`]: compile a project with Therion before and after a batch, and compare.
 //! - [`compile`]: compile a project for its publication, and list the files that Therion wrote.
 //! - [`failure`]: the text of a failed Therion run, with the first error of MetaPost.
+//! - [`model`]: the header of a Survex 3D model, with its coordinate system.
 //!
 //! A visitor that counts the `equate` commands (the example of the developer guide,
 //! `docs/book/src/developpeur/visiteurs.md`):
@@ -45,6 +46,7 @@ pub mod edit;
 pub mod entrances;
 pub mod failure;
 pub mod inventory;
+pub mod model;
 pub mod relocate;
 pub mod rename;
 pub mod visit;
@@ -57,6 +59,7 @@ pub use edit::{Batch, ChangedLine, Edit, EditError, Move, Plan, PlannedFile, quo
 pub use entrances::{Exporter, ProjectEntrance};
 pub use failure::{MetaPostErrors, failure_log, metapost_errors, summary_line};
 pub use inventory::{Inventory, Object, ObjectKind};
+pub use model::{HeaderError, ModelHeader, read_model_header};
 pub use relocate::{TransformError, move_file};
 pub use rename::{rename_survey, rename_survey_names};
 pub use visit::{Context, Visitor, walk_file, walk_files, walk_surveys};

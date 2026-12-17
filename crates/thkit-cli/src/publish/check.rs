@@ -87,7 +87,15 @@ impl Check<'_> {
                     for path in &stale {
                         notes.push(format!("stale `.xvi`: `{}`", code_safe(path)));
                     }
-                    let plan = outputs::plan(&target.thconfig, &built.outputs);
+                    let plan = outputs::inspect(&target.thconfig, &built.outputs);
+                    if plan.relief_missing {
+                        warned = true;
+                        notes.push(
+                            "warning: the relief will not apply: the model has no EPSG or ESRI \
+                             coordinate system"
+                                .to_owned(),
+                        );
+                    }
                     for discard in &plan.discard {
                         notes.push(format!(
                             "ngkarst would refuse `{}` ({})",
@@ -290,6 +298,23 @@ mod tests {
             "{report}"
         );
         assert!(report.contains("error: no such file"), "{report}");
+    }
+
+    #[test]
+    fn a_model_without_a_coordinate_system_warns_and_passes() {
+        let forge = rows();
+        let root = root(&[]);
+        let mut build = Fake::new();
+        build.model = Fake::model_with(None);
+        let summary = run(&forge, &mut build, &root, &changed(&[A]), false);
+        assert_eq!(summary.failed, 0);
+        assert_eq!(summary.warnings, 1);
+        assert!(
+            forge
+                .report()
+                .unwrap()
+                .contains("warning: the relief will not apply")
+        );
     }
 
     #[test]

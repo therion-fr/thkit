@@ -23,3 +23,5 @@ groupes = "groupes"
 # French labels of the tracking issue (`thkit_forge::tracking`): `projets`, `reste`.
 projets = "projets"
 reste = "reste"
+# Extension of the Therion files of the Tro format, deposited as `topo_logiciel` (rule P-10).
+tro = "tro"

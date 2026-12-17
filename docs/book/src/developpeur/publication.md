@@ -9,8 +9,9 @@ utilisateur est [`thkit therion-update` et `thkit check-pr`](../user/publish.md)
 | Module | Rôle | Règles |
 |---|---|---|
 | `thkit-visit::compile` | compile un projet dans une copie propre, ajoute le modèle `.3d`, liste les fichiers écrits | P-04 à P-09 |
+| `thkit-visit::model` | lit l'en-tête d'un modèle `.3d` : version, titre, système de coordonnées | P-10c |
 | `thkit-ngkarst::documents` | dépôt multipart, lecture d'un dossier, suppression d'un document | P-13, P-15 |
-| `thkit-cli::publish::outputs` | décide du sort de chaque sortie selon son extension et sa taille | P-10 à P-12 |
+| `thkit-cli::publish::outputs` | décide du sort de chaque sortie : type, journal, plafond, ordre, relief | P-10 à P-12 |
 | `thkit-cli::publish::engine` | passage de `therion-update` : projets touchés, dépôt puis suppression, commit publié | P-01 à P-20 |
 | `thkit-cli::publish::check` | passage de `check-pr` : compilation, `.xvi` périmés, avertissements, rapport | P-21 à P-26 |
 | `thkit-cli::publish::comment` | commentaire unique, réécrit à chaque passage | P-16, P-25 |
@@ -26,6 +27,13 @@ les remplacent par des doublures en mémoire, définies dans `publish/testing.rs
   `tracking::sync_with`. Il y passe toutes les lignes de la table avec leur état, celles des
   projets disparus de Git comprises : `merge` marque `absent` toute ligne que la liste ne porte
   pas, et ce travail revient à `link-update`.
+- `outputs::plan` est une fonction pure : le nombre d'avertissements lui est donné. `inspect` lit
+  le journal et le modèle, puis appelle `plan`. Le moteur et `check` passent par `inspect`.
+- Le journal déposé (`Deposit::journal`) ne compte pas dans les dépôts : un passage qui ne dépose
+  que lui échoue avec `nothing to deposit` (règle P-13).
+- Therion écrit le système de coordonnées du modèle en minuscules (`epsg:32631`). ngkarst accepte
+  les deux casses (`packages/shared/src/relief.ts` de CDS74/ngkarst) : `has_relief_cs` aussi.
+  Les tests `the_model_*` de `thkit-visit/tests/therion.rs` le vérifient avec Therion.
 - Le dépôt précède la suppression (règle P-13). Ne jamais inverser l'ordre : un dossier ne reste
   jamais vide après un échec.
 - Une écriture sur ngkarst ne se rejoue pas après une erreur de transport. Le code 429 fait
