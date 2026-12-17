@@ -8,7 +8,7 @@ use thkit_forge::Gitea;
 use thkit_forge::tracking;
 use thkit_ngkarst::Client;
 use thkit_parser::paths::{normalize, relative_to};
-use thkit_visit::{Compiler, Corpus, Therion};
+use thkit_visit::{Compiler, Corpus, Inventory, Therion};
 
 use super::check::Check;
 use super::engine::{Engine, Options, Target};
@@ -17,6 +17,7 @@ use crate::Error;
 use crate::config::Config;
 use crate::link::run::{changes_since, git_head, require_head};
 use crate::transform::{absolute, work_folder};
+use crate::{REVISION, version_text};
 
 /// The options of `thkit therion-update`.
 #[derive(Debug, Clone, clap::Args)]
@@ -84,6 +85,7 @@ pub(crate) fn targets(corpus: &Corpus) -> Vec<Target> {
                 thconfig,
                 watched,
                 exports: !project.exports.is_empty(),
+                counts: None,
             }
         })
         .collect()
@@ -118,6 +120,19 @@ impl Build for TherionBuild<'_> {
     }
 }
 
+/// The versions of thkit and of Therion. Therion writes a log where it runs: it gets a folder of
+/// its own.
+fn versions(therion: &Therion) -> Result<String, Error> {
+    let work = absolute(&work_folder()?)?;
+    let version = therion.version(&work);
+    let _ = std::fs::remove_dir_all(&work);
+    let version = version.map_or_else(
+        || "therion: unknown version".to_owned(),
+        |version| format!("therion {version}"),
+    );
+    Ok(format!("{}, {version}", version_text(REVISION)))
+}
+
 /// Runs `therion-update`.
 ///
 /// # Errors
@@ -125,6 +140,9 @@ impl Build for TherionBuild<'_> {
 /// [`Error`] if the repository, the forge or ngkarst fails before the projects, or if a project
 /// fails.
 pub(crate) fn update(args: &UpdateArgs, out: &mut dyn Write) -> Result<(), Error> {
+    let therion = therion_of(&args.therion, args.docker_image.as_ref())?;
+    // First: a pass that fails says which build ran too (rule P-29).
+    writeln!(out, "{}", versions(&therion)?)?;
     let config = Config::load(&args.repo)?;
     let corpus = Corpus::from_repository(&args.repo, &config.scan.exclude)?;
     let root = corpus.root.clone();
@@ -135,8 +153,9 @@ pub(crate) fn update(args: &UpdateArgs, out: &mut dyn Write) -> Result<(), Error
     let last = tracking::read(&forge)?.and_then(|(_, tracking)| tracking.last_published);
     let options = match &last {
         // `--all` needs no list of changes, and works on a history that was rewritten.
-        Some(_) if args.all => Options {
+        Some(last) if args.all => Options {
             all: true,
+            since: Some(last.clone()),
             ..Options::default()
         },
         Some(last) => changed_options(&root, last)?,
@@ -145,7 +164,13 @@ pub(crate) fn update(args: &UpdateArgs, out: &mut dyn Write) -> Result<(), Error
             ..Options::default()
         },
     };
-    let therion = therion_of(&args.therion, args.docker_image.as_ref())?;
+    let mut targets = targets(&corpus);
+    // The counts only inform: a file that cannot be read stops the compilation, with its reason.
+    if let Ok(inventory) = Inventory::of(&corpus) {
+        for (target, project) in targets.iter_mut().zip(&corpus.projects) {
+            target.counts = Some(inventory.counts(project));
+        }
+    }
     let work = absolute(&work_folder()?)?;
     let summary = {
         let mut build = TherionBuild {
@@ -160,7 +185,7 @@ pub(crate) fn update(args: &UpdateArgs, out: &mut dyn Write) -> Result<(), Error
             language: config.tracking.language.unwrap_or_default(),
             dry_run: args.dry_run,
         };
-        engine.run(&targets(&corpus), head.as_deref(), &options)
+        engine.run(&targets, head.as_deref(), &options)
     };
     let _ = std::fs::remove_dir_all(&work);
     let summary = summary?;
@@ -205,6 +230,7 @@ fn changed_options(root: &Path, since: &str) -> Result<Options, Error> {
     paths.extend(changes.renames.iter().map(|(from, _)| from.clone()));
     Ok(Options {
         all: false,
+        since: Some(since.to_owned()),
         changed: paths,
         renames: changes.renames,
     })

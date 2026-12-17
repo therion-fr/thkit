@@ -60,6 +60,12 @@ Les images de base sont épinglées par leur digest.
 répondent, et Therion compile l'exemple `samples/basics` de ses sources en deux cartes PDF.
 `just image` construit l'image `thkit:local` et lance ce contrôle.
 
+L'argument `THKIT_REVISION` du `Dockerfile` reçoit le commit de thkit. `image.yaml` et `just image`
+le passent. Les commandes `link-init`, `link-update` et `therion-update` affichent ses huit premiers
+caractères en tête de leur journal : l'image `main` garde la version de la dernière publication, et
+seul le commit distingue deux constructions. `thkit -V` ne l'affiche pas : `image.yaml` compare sa
+sortie exacte à l'étiquette de version.
+
 ### Node.js dans l'image
 
 Un job qui tourne dans l'image (`container:`) exécute les actions JavaScript, comme

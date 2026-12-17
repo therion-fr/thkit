@@ -17,6 +17,7 @@ use super::{EntranceSource, NoEntrances, ProjectInfo};
 use crate::Error;
 use crate::config::Config;
 use crate::transform::{absolute, work_folder};
+use crate::{REVISION, version_text};
 
 /// The options that both commands share.
 #[derive(Debug, Clone, clap::Args)]
@@ -96,6 +97,8 @@ fn run(
     all: bool,
     out: &mut dyn Write,
 ) -> Result<(), Error> {
+    // First: a pass that fails says which build ran too (rule L-30).
+    writeln!(out, "{}", version_text(REVISION))?;
     let config = Config::load(&options.repo)?;
     let language = language.or(config.tracking.language).unwrap_or_default();
     let repository = scan_repository(&options.repo, &config.scan.exclude)?;

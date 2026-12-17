@@ -97,10 +97,10 @@ Vocabulaire :
   (comme P-24), et le rapport de `therion-update` le dit sur la ligne du projet. L'outil ne lance
   pas TerrainTool et ne dépose pas de relief : l'API refuse ce type dérivé.
 - **P-11** Une sortie de plus de 20 Mo (20 × 1 048 576 octets) est écartée sans essai : la taille
-  maximale d'un compte de service dans un dossier (CDS74/ngkarst#728). Une sortie que ngkarst
-  refuse (code 400, 413, 415 ou 422) est écartée aussi. Un autre échec (401, 403, 404, 409, 5xx,
-  transport) arrête le projet (P-13). Une sortie écartée n'est pas une erreur du projet :
-  l'issue de suivi la cite (P-16).
+  maximale d'un compte de service dans un dossier (CDS74/ngkarst#728). Une sortie que ngkarst refuse
+  (code 400, 413, 415 ou 422) est écartée aussi. Un autre échec (401, 403, 404, 409, 5xx, transport)
+  arrête le projet (P-13). Une sortie écartée n'est pas une erreur du projet : l'issue de suivi la
+  cite (P-16). Sa raison dit si l'outil l'a envoyée : `not sent`, ou le code HTTP du refus.
 - **P-12** Deux sorties de même nom s'écrivent avec leur chemin relatif à la racine du dépôt, où
   `/` devient `_`.
 - **P-13** L'ordre est : lister le contenu du dossier, déposer toutes les nouvelles sorties (le
@@ -127,7 +127,7 @@ Vocabulaire :
   traite un projet. Le rapport dit, par projet :
   - `published <n> documents, deleted <m> previous, <k> warnings`, où `<k>` est le nombre de
     lignes d'avertissement du journal (P-10a), suivi de `discarded:` et des sorties écartées avec
-    leur raison (P-10b, P-11) ;
+    leur raison (P-10b, P-11). La commande affiche la même ligne, et le détail de P-31 ;
   - `relief not applicable` si le modèle n'a pas de système de coordonnées utilisable (P-10c) ;
   - `compile fails` ou `publish fails`, suivis d'un extrait du journal, dans un bloc de code :
     la première erreur de MetaPost ou de TeX avec son contexte (P-09), puis les 8 premières lignes
@@ -152,10 +152,29 @@ Vocabulaire :
   commande sort avec le code 1, après avoir écrit le rapport (P-16).
 - **P-19** `--dry-run` compile les projets touchés et affiche, pour chacun, les sorties qu'il
   déposerait, celles qu'il écarterait, le nombre d'avertissements du journal et le nombre de
-  documents qu'il supprimerait. Il n'écrit ni dans
+  documents qu'il supprimerait, avec les motifs et le détail de P-30 et P-31. Il n'écrit ni dans
   ngkarst, ni dans l'issue. Il sort avec le code 1 si une compilation échoue.
 - **P-20** Un second passage sans changement depuis le dernier commit publié ne touche aucun
   projet et n'écrit rien.
+
+## Journal de `therion-update`
+
+- **P-29** La première ligne donne la version de thkit, le début du commit de l'image s'il est connu
+  (`THKIT_REVISION`), puis la version que `therion --version` affiche. Si l'outil ne peut pas la
+  lire, il écrit `therion: unknown version` et continue. Il écrit la ligne avant tout travail, donc
+  aussi quand le passage échoue.
+- **P-30** Chaque projet du dépôt a une ligne et un motif. Pour un projet compilé, le motif est l'un
+  de ceux-ci : `--all`, aucun commit publié, lien neuf au dossier vide, ou fichiers changés (les
+  trois premiers, puis le nombre des autres). Un projet ignoré s'écrit `skipped`, avec
+  `unchanged since`, `no link` et son dernier passage, ou `not published`. Si le dossier d'un projet
+  inchangé manque, est sur une autre cavité ou ne se lit pas, un avertissement le dit : ce n'est pas
+  une erreur. Le bilan compte les projets publiés, en échec, inchangés, sans lien et non publiés. La
+  dernière ligne dit si le dernier commit publié avance (P-17).
+- **P-31** Sous la ligne d'un projet compilé, le journal donne : le motif, le dossier et la cavité,
+  la durée de la compilation avec le nombre de `survey` et de `scrap` des fichiers du projet, chaque
+  document déposé (nom, type, taille), puis un `warning:` par sortie écartée. Pour un refus de
+  ngkarst, l'avertissement cite sa réponse, 200 caractères au plus. Si le projet échoue pendant les
+  dépôts, le journal liste ceux qui sont faits. Le commentaire de l'issue n'a pas ce détail.
 
 ## Contrôle d'une PR
 
@@ -176,8 +195,8 @@ Vocabulaire :
   dans les commentaires de la PR : il réécrit le commentaire trouvé, sinon il en crée un. Un échec
   d'écriture du commentaire est écrit sur la sortie d'erreur : il ne change ni le code de sortie ni
   les lignes affichées. Le rapport dit, par projet : la compilation (réussie ou l'erreur), les
-  `.xvi` périmés, les sorties que ngkarst écarterait (P-10, P-11 : sans essai sur ngkarst), le
-  relief sans objet (P-10c), et le lien (cavité, « ne pas publier » ou aucun).
+  `.xvi` périmés, les sorties que `therion-update` écarterait (P-10, P-11 : sans essai sur
+  ngkarst), le relief sans objet (P-10c), et le lien (cavité, « ne pas publier » ou aucun).
 - **P-26** `--dry-run` affiche le rapport au lieu de l'écrire dans la PR. Les codes de sortie
   restent ceux de P-22 et P-23.
 

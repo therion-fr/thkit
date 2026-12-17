@@ -95,9 +95,9 @@ Vocabulaire :
 - **L-13** Un humain décide en écrivant l'uuid ou l'adresse de la cavité dans la cellule, ou en
   cochant « ne pas publier ». Cocher une proposition ne suffit pas : l'outil ne lit pas les
   cases des propositions, il les garde (S-30).
-- **L-14** `--dry-run` n'écrit ni dans l'issue ni dans ngkarst. Il affiche, pour chaque
-  `thconfig`, la décision, une ligne par candidat avec ses indices, puis le nombre de liens sûrs, de
-  propositions et d'erreurs.
+- **L-14** `--dry-run` n'écrit ni dans l'issue ni dans ngkarst. Il affiche, pour chaque `thconfig`,
+  la décision, une ligne par candidat avec ses indices, puis le bilan de L-30. Chaque action s'y
+  écrit avec `would`.
 
 ## Le dossier
 
@@ -175,6 +175,31 @@ Vocabulaire :
   incomplet se rejoue. `link-init` ne fait pas avancer un commit qui existe : les renommages et
   les suppressions depuis ce commit restent le travail de `link-update`. Si l'issue n'a pas de
   commit, `link-init` le pose, quand aucune ligne n'est en erreur.
+
+## Journal
+
+- **L-30** `link-init` et `link-update` écrivent le même journal :
+  1. La première ligne donne la version de thkit, et le début du commit de l'image s'il est connu
+     (`THKIT_REVISION`). L'outil l'écrit avant tout travail, donc aussi quand le passage échoue.
+  2. Une ligne par action nomme le projet, l'action, le dossier (titre et uuid) et la cavité (nom et
+     uuid). L'outil l'écrit après le succès de l'action, au passé.
+  3. Une ligne par projet sans lien donne son motif : propositions en attente, décision de
+     `link-init` en attente, `no candidate`, `no export`, échec de Therion, ou changement laissé à
+     `link-update`.
+  4. Le bilan compte les projets par état : `linked`, `not published`, `waiting for a human`,
+     `no candidate`, `no export`, `Therion fails`, `in error`, et `left to link-update` s'il y en a.
+     Chaque projet compte une seule fois : la somme est le nombre de projets. Une erreur sur une
+     ligne dont le projet a quitté Git se compte à part.
+  5. La dernière ligne dit si l'issue de suivi est ouverte, changée ou inchangée.
+
+  `Therion fails` n'est pas une erreur : le code de sortie ne change pas (L-09, L-26).
+- **L-31** `link-update` contrôle un lien qu'un humain vient d'écrire ou de changer. Si aucun indice
+  (L-04 à L-06) ne désigne la cavité, il écrit `warning: no clue supports the link`, avec la raison
+  pour les entrées. L'avertissement n'arrête rien et ne change pas le code de sortie : un lien juste
+  peut n'avoir aucun indice. L'outil compare d'abord les noms. Il lance Therion seulement si les
+  noms ne s'accordent pas et si ngkarst donne la position d'une entrée de la cavité. Il ne contrôle
+  ni une ligne en règle (même avec `--all`), ni un renommage, ni un lien que l'outil a décidé
+  (L-11).
 
 ## Sécurité
 

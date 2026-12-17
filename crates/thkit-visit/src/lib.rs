@@ -58,7 +58,7 @@ pub use corpus::{Corpus, CorpusError, CorpusFile};
 pub use edit::{Batch, ChangedLine, Edit, EditError, Move, Plan, PlannedFile, quote};
 pub use entrances::{Exporter, ProjectEntrance};
 pub use failure::{MetaPostErrors, failure_log, metapost_errors, summary_line};
-pub use inventory::{Inventory, Object, ObjectKind};
+pub use inventory::{Counts, Inventory, Object, ObjectKind};
 pub use model::{HeaderError, ModelHeader, read_model_header};
 pub use relocate::{TransformError, move_file};
 pub use rename::{rename_survey, rename_survey_names};

@@ -1,8 +1,10 @@
 //! The inventory: every survey, scrap and map defined (rule V-25 of
 //! `docs/specs/spec-visiteurs.md`).
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
+use thkit_parser::Project;
 use thkit_parser::tree::{Command, Position, Typed};
 
 use crate::corpus::{Corpus, CorpusError};
@@ -45,6 +47,15 @@ pub struct Object {
     pub position: Position,
 }
 
+/// How many surveys and scraps the files of a project define.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// The `survey` commands.
+    pub surveys: usize,
+    /// The `scrap` commands.
+    pub scraps: usize,
+}
+
 /// The visitor of the inventory.
 #[derive(Debug, Default)]
 pub struct Inventory {
@@ -62,6 +73,28 @@ impl Inventory {
         let mut inventory = Self::default();
         walk_files(corpus, &mut inventory)?;
         Ok(inventory)
+    }
+
+    /// The surveys and the scraps that the files of `project` define. A file that two projects
+    /// read counts for both.
+    #[must_use]
+    pub fn counts(&self, project: &Project) -> Counts {
+        let files: HashSet<&Path> = project
+            .files
+            .iter()
+            .map(|file| file.path.as_path())
+            .collect();
+        let mut counts = Counts::default();
+        for object in &self.objects {
+            if files.contains(object.file.as_path()) {
+                match object.kind {
+                    ObjectKind::Survey => counts.surveys += 1,
+                    ObjectKind::Scrap => counts.scraps += 1,
+                    ObjectKind::Map => {}
+                }
+            }
+        }
+        counts
     }
 }
 
@@ -97,4 +130,52 @@ pub fn full_name(outermost_first: &[String]) -> String {
     let mut names: Vec<&str> = outermost_first.iter().map(String::as_str).collect();
     names.reverse();
     names.join(".")
+}
+
+#[cfg(test)]
+mod tests {
+    use thkit_testkit::TempTree;
+
+    use super::{Counts, Inventory};
+    use crate::corpus::Corpus;
+
+    #[test]
+    fn a_file_that_two_projects_read_counts_for_both() {
+        let tree = TempTree::new(
+            "counts",
+            &[
+                ("a/thconfig", b"source c.th\nsource ../shared.th\n"),
+                (
+                    "a/c.th",
+                    b"survey c\nsurvey d\nendsurvey\nscrap s1\nendscrap\nendsurvey\n",
+                ),
+                ("b/thconfig", b"source ../shared.th\n"),
+                (
+                    "shared.th",
+                    b"survey e\nscrap s2\nendscrap\nmap m\nendmap\nendsurvey\n",
+                ),
+            ],
+        );
+        let corpus = Corpus::load(
+            tree.root(),
+            &[tree.path("a/thconfig"), tree.path("b/thconfig")],
+        )
+        .unwrap();
+        let inventory = Inventory::of(&corpus).unwrap();
+        let counts = |index: usize| inventory.counts(&corpus.projects[index]);
+        assert_eq!(
+            counts(0),
+            Counts {
+                surveys: 3,
+                scraps: 2
+            }
+        );
+        assert_eq!(
+            counts(1),
+            Counts {
+                surveys: 1,
+                scraps: 1
+            }
+        );
+    }
 }

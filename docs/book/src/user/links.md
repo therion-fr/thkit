@@ -94,6 +94,26 @@ Do not edit the `Last run` column: thkit writes it and uses it to see what you c
 | A `thconfig` still in the repository that is no project any more | keeps the folder, the row says `not a project` |
 | A new `thconfig` | decides as `link-init` does |
 
+### Read the log
+
+```text
+thkit 0.1.0 (1cae70d2)
+zone-5/A1/thconfig: created the folder `A1/thconfig` (2d9e…) on the cavity GSF3 (02e7…)
+zone-5/A1/thconfig: warning: no clue supports the link to GSF3 (02e7…): the names of the directory and of the exports do not agree with it, the project declares no entrance; check the cavity in the tracking issue
+zone-2/TDJ/cavite.thconfig: waiting for a human, 5 proposals in the tracking issue
+zone-2/SD27/gen-xvi.thconfig: Therion failed at the last decision, 1 proposals in the tracking issue
+26 projects: 17 linked, 0 not published, 4 waiting for a human, 2 no candidate, 1 no export, 2 Therion fails, 0 in error
+tracking issue #2: updated
+```
+
+The log names each action once it is done, and each project that has no link, with the reason. Each
+project is in one count only. `Therion fails` is not an error: the project does not compile, so
+`link-init` cannot read its entrances and never links it alone.
+
+`link-update` checks a link when you write it or change it. The warning `no clue supports the link`
+says that the folder name, the export names and the entrances do not point to the cavity. It stops
+nothing, and the link may be right: check that you copied the right cavity. thkit says it once.
+
 `link-update` checks the rows that changed, and the files that Git changed since the last commit
 processed. `--all` checks every row, and still reads the renames from Git. A second run without a
 change writes nothing. The CI must fetch the whole history of the repository: with a shallow clone

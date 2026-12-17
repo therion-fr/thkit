@@ -432,3 +432,25 @@ fn link_init_writes_the_issue_and_the_folder_then_link_update_has_nothing_to_do(
         "{requests:?}"
     );
 }
+
+#[test]
+fn a_pass_that_fails_gives_the_versions_first() {
+    let survey = Survey::new("versions", SURVEY);
+    let version = format!("thkit {}", env!("CARGO_PKG_VERSION"));
+    for (command, end) in [
+        ("link-init", ""),
+        ("link-update", ""),
+        ("therion-update", ", therion: unknown version"),
+    ] {
+        // Nothing listens on this port: the read of the tracking issue fails.
+        let down = "http://127.0.0.1:1";
+        let output = link(&survey, command, &["--dry-run"], down, down);
+        assert!(!output.status.success(), "{command}");
+        let stdout = text(&output.stdout);
+        let first = stdout.lines().next().unwrap_or_default();
+        assert!(
+            first.starts_with(&version) && first.ends_with(end),
+            "{command}: {stdout}"
+        );
+    }
+}

@@ -574,6 +574,18 @@ pub enum SyncAction {
     Unchanged,
 }
 
+impl SyncAction {
+    /// The word of the action, for a log.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Created => "opened",
+            Self::Updated => "updated",
+            Self::Unchanged => "unchanged",
+        }
+    }
+}
+
 /// One run on the tracking issue (rule S-33): reads it, or opens it, merges the projects
 /// found, sets the last commit processed, and writes it back if it changed (rule S-34).
 ///

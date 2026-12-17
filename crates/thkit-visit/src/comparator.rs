@@ -30,6 +30,30 @@ pub enum Therion {
     },
 }
 
+impl Therion {
+    /// The version that `therion --version` prints, for example `6.4.1`; `None` if the program
+    /// does not run or prints no version. `work` is an existing folder: Therion writes a
+    /// `therion.log` in the folder where it runs.
+    #[must_use]
+    pub fn version(&self, work: &Path) -> Option<String> {
+        let arguments = &["--version"];
+        let command = match self {
+            Self::Program(program) => program_command(program, work, arguments),
+            Self::Docker { image } => {
+                docker_command(image, work, Path::new(""), owner(work), arguments).ok()?
+            }
+        };
+        let run = run_limited(command, &work.join("thkit-version.out")).ok()?;
+        if !run.success {
+            return None;
+        }
+        run.console
+            .lines()
+            .find_map(|line| line.strip_prefix("therion ")?.split_whitespace().next())
+            .map(str::to_owned)
+    }
+}
+
 /// Error of the comparator.
 #[derive(Debug, thiserror::Error)]
 pub enum CompareError {
@@ -725,6 +749,28 @@ mod tests {
         assert!(target.join("a/thconfig").exists());
         assert!(!target.join("a/Therion.INI").exists());
         assert!(!target.join("therion.ini").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_the_version_that_therion_prints() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use thkit_testkit::TempTree;
+
+        let tree = TempTree::new("version", &[]);
+        let version = |name: &str, body: &str| {
+            tree.write(name, format!("#!/bin/sh\n{body}\n").as_bytes());
+            let script = tree.path(name);
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            super::Therion::Program(script).version(tree.root())
+        };
+        let printed = "echo 'therion 6.4.1 (2026-01-02)'; echo '  - using Proj 9.6.0'";
+        assert_eq!(version("good", printed).as_deref(), Some("6.4.1"));
+        assert_eq!(version("other", "echo hello"), None);
+        assert_eq!(version("fails", "echo 'therion 6.4.1'; exit 1"), None);
+        let absent = super::Therion::Program(tree.path("absent"));
+        assert_eq!(absent.version(tree.root()), None);
     }
 
     #[test]

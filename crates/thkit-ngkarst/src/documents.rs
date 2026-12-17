@@ -30,7 +30,9 @@ pub enum UploadKind {
 }
 
 impl UploadKind {
-    fn code(self) -> &'static str {
+    /// The word of the API, for example `topo_logiciel`.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
         match self {
             Self::Survey => "topographie",
             Self::SurveyKml => "topographie_kml",

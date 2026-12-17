@@ -98,7 +98,7 @@ impl Check<'_> {
                     }
                     for discard in &plan.discard {
                         notes.push(format!(
-                            "ngkarst would refuse `{}` ({})",
+                            "would be discarded: `{}` ({})",
                             code_safe(&discard.name),
                             discard.reason
                         ));
@@ -204,6 +204,7 @@ mod tests {
     fn changed(paths: &[&str]) -> Options {
         Options {
             all: false,
+            since: None,
             changed: paths.iter().map(|path| (*path).to_owned()).collect(),
             renames: Vec::new(),
         }

@@ -30,6 +30,21 @@ pub(crate) struct Discard {
     pub(crate) reason: &'static str,
 }
 
+/// Why a file is discarded before any call (rules P-10, P-10b and P-11).
+pub(crate) const HTML: &str = "HTML file, not sent: ngkarst refuses it";
+pub(crate) const TOO_LARGE: &str = "over 20 MB, not sent";
+pub(crate) const TOO_MANY: &str = "too many outputs, not sent";
+
+/// A size for the report: in KB under 0.1 MB, else in MB.
+pub(crate) fn size_text(bytes: u64) -> String {
+    let tenths = bytes.saturating_mul(10) / 1_048_576;
+    if tenths == 0 {
+        format!("{} KB", bytes.div_ceil(1024))
+    } else {
+        format!("{}.{} MB", tenths / 10, tenths % 10)
+    }
+}
+
 /// The decision on the outputs of one compilation.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Plan {
@@ -164,12 +179,12 @@ pub(crate) fn plan(thconfig: &str, outputs: &[Produced], warnings: usize) -> Pla
         if matches!(extension.as_str(), "html" | "htm" | "xhtml") {
             plan.discard.push(Discard {
                 name: name.to_owned(),
-                reason: "format refused by ngkarst",
+                reason: HTML,
             });
         } else if output.size > MAX_SIZE {
             plan.discard.push(Discard {
                 name: name.to_owned(),
-                reason: "over 20 MB",
+                reason: TOO_LARGE,
             });
         } else {
             kept.push((index, name.to_owned()));
@@ -187,7 +202,7 @@ pub(crate) fn plan(thconfig: &str, outputs: &[Produced], warnings: usize) -> Pla
         if rank >= MAX_OUTPUTS {
             plan.discard.push(Discard {
                 name: name.clone(),
-                reason: "too many outputs",
+                reason: TOO_MANY,
             });
             continue;
         }
@@ -207,7 +222,7 @@ pub(crate) fn plan(thconfig: &str, outputs: &[Produced], warnings: usize) -> Pla
         if outputs[index].size > MAX_SIZE {
             plan.discard.push(Discard {
                 name: JOURNAL.to_owned(),
-                reason: "over 20 MB",
+                reason: TOO_LARGE,
             });
         } else {
             plan.deposit.push(Deposit {
@@ -251,6 +266,14 @@ mod tests {
     }
 
     #[test]
+    fn a_size_is_short_to_read() {
+        assert_eq!(super::size_text(1), "1 KB");
+        assert_eq!(super::size_text(50_000), "49 KB");
+        assert_eq!(super::size_text(1_258_292), "1.2 MB");
+        assert_eq!(super::size_text(MAX_SIZE), "20.0 MB");
+    }
+
+    #[test]
     fn sorts_the_outputs_by_extension() {
         let outputs = [
             produced("a/out/plan.pdf", 10),
@@ -287,10 +310,7 @@ mod tests {
             .collect();
         assert_eq!(
             discards,
-            [
-                ("index.html", "format refused by ngkarst"),
-                ("big.svg", "over 20 MB")
-            ]
+            [("index.html", super::HTML), ("big.svg", super::TOO_LARGE)]
         );
     }
 
@@ -416,7 +436,7 @@ mod tests {
         assert_eq!(plan.deposit[0].name, "a.3d");
         assert_eq!(plan.discard.len(), 1);
         assert_eq!(plan.discard[0].name, "f199.csv");
-        assert_eq!(plan.discard[0].reason, "too many outputs");
+        assert_eq!(plan.discard[0].reason, super::TOO_MANY);
     }
 
     #[test]

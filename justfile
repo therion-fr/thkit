@@ -61,7 +61,7 @@ book:
 # Build the Docker image (Therion and thkit) and check it: `just image` tags it thkit:local.
 image tag="thkit:local":
     cargo xtask therion-version
-    docker build -t {{tag}} .
+    docker build --build-arg THKIT_REVISION="$(git rev-parse HEAD)" -t {{tag}} .
     tools/image-check.sh {{tag}}
 
 # Install the development tools used by the recipes.

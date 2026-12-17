@@ -58,8 +58,8 @@ of a compiled zip, so the reader finds the same documents by both ways. `.plt` a
 `autre`: the type `topo_logiciel` of the API refuses them.
 
 The model that thkit adds is deposited first, as `<folder of the thconfig>.3d`. A file that ngkarst
-refuses is discarded and named in the report. It is not an error. Two outputs with one name keep
-their path in their name, with `_` for `/`.
+refuses is discarded and named in the report, with the HTTP status. It is not an error. Two outputs
+with one name keep their path in their name, with `_` for `/`.
 
 A project deposits 200 outputs at most, the model included. Each output after the 200th is
 discarded with the reason `too many outputs`. The limit never discards the model or the log.
@@ -79,12 +79,33 @@ the report says `relief not applicable`, and `check-pr` warns. This is not an er
 relief, add a `cs` command to the project. thkit does not run TerrainTool and does not deposit a
 relief: ngkarst makes it.
 
+### The log
+
+```text
+thkit 0.1.0 (1cae70d2), therion 6.4.1
+zone-5/47-PDCable/thconfigpdc: published 2 documents, deleted 0 previous, 3 warnings, discarded: `pdc-list.html` (HTML file, not sent: ngkarst refuses it)
+  reason: new link, the folder is empty
+  folder 2d9e… on the cavity 93ef…
+  compiled in 2.4 s: 3 surveys, 12 scraps
+  deposited `47-PDCable.3d` (topo_logiciel, 96 KB)
+  deposited `pdc-plan.pdf` (topographie, 1.2 MB)
+  warning: `pdc-list.html` is not deposited: HTML file, not sent: ngkarst refuses it
+zone-2/FLT12/cavite.thconfig: skipped, unchanged since e834284c
+zone-2/TDJ/cavite.thconfig: skipped, no link (waiting)
+1 projects published, 0 failed, 1 unchanged, 1 without a link, 0 not published
+tracking issue #2: last published commit moved to e834284c
+```
+
+Each project of the repository has a line, with the reason why thkit compiles it or skips it. If the
+folder of an unchanged project is missing, a warning says so: run `thkit link-update --all`. The
+surveys and the scraps are the ones that the files of the project define.
+
 ### The report and the commit published
 
 `therion-update` writes one comment on the tracking issue, and rewrites it at each pass that works
-on a project. For each project it says what it published (with the number of warnings of the log),
-what it discarded, or why it failed, with an extract of the Therion log. The `Last run` column of
-the table does not change.
+on a project. For each project it has the line of the log: what it published (with the number of
+warnings of Therion), what it discarded, or why it failed, with an extract of the Therion log. The
+list of the documents stays in the log. The `Last run` column of the table does not change.
 
 When MetaPost or TeX writes an error (a line that starts with `! `), the extract starts with the
 first one, with its context, and says how many errors the log holds:
@@ -127,10 +148,10 @@ cases (`--pr` is required, `--repo`, `--therion` and `--docker-image` work as ab
   project again and commit the new file.
 
 The command warns, and does not fail, for a project that has an export and no link: the project has
-no cavity, or no row in the tracking issue. The comment also lists the outputs that ngkarst would
-refuse, the models whose relief is not applicable, and the link of each project. The comment is the
-same one at each push. A pull request that touches no project gets no comment. `--dry-run` shows the
-report and writes nothing.
+no cavity, or no row in the tracking issue. The comment also lists the outputs that `therion-update`
+would discard, the models whose relief is not applicable, and the link of each project. The comment
+is the same one at each push. A pull request that touches no project gets no comment. `--dry-run`
+shows the report and writes nothing.
 
 ## Workflows for a survey repository
 

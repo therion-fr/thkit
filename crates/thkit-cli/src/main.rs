@@ -26,6 +26,25 @@ const LONG_VERSION: &str = concat!(
     "6.4.1"
 );
 
+/// The commit that the image was built from (`THKIT_REVISION` of the `Dockerfile`).
+const REVISION: Option<&str> = option_env!("THKIT_REVISION");
+
+/// The first words of the log of a command: the version of thkit, with the start of the commit
+/// `revision` if the build knows it. The image `main` always has the version of the last release:
+/// only the commit tells two builds apart.
+pub(crate) fn version_text(revision: Option<&str>) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match revision.map(short).filter(|revision| !revision.is_empty()) {
+        Some(revision) => format!("thkit {version} ({revision})"),
+        None => format!("thkit {version}"),
+    }
+}
+
+/// The first eight characters of a commit.
+pub(crate) fn short(commit: &str) -> String {
+    commit.chars().take(8).collect()
+}
+
 /// Therion toolkit for cave survey repositories.
 #[derive(Debug, Parser)]
 #[command(name = "thkit", version, long_version = LONG_VERSION)]
@@ -158,8 +177,20 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, LONG_VERSION};
+    use super::{Cli, LONG_VERSION, version_text};
     use clap::CommandFactory;
+
+    #[test]
+    fn the_log_names_the_commit_of_the_build_if_it_is_known() {
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(version_text(None), format!("thkit {version}"));
+        // The build argument of the image is empty by default.
+        assert_eq!(version_text(Some("")), format!("thkit {version}"));
+        assert_eq!(
+            version_text(Some("1cae70d2aa05089e")),
+            format!("thkit {version} (1cae70d2)")
+        );
+    }
 
     #[test]
     fn command_is_well_formed() {

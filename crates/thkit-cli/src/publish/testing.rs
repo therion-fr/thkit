@@ -114,6 +114,8 @@ pub(crate) struct Fake {
     pub(crate) compiled: Vec<String>,
     /// The `therion.log` that a compilation leaves, if any.
     pub(crate) log: Option<&'static str>,
+    /// More outputs of each compilation.
+    pub(crate) extra: Vec<&'static str>,
     /// The bytes of the model: by default, a header with a coordinate system.
     pub(crate) model: Vec<u8>,
 }
@@ -125,6 +127,7 @@ impl Fake {
             failing: Vec::new(),
             compiled: Vec::new(),
             log: None,
+            extra: Vec::new(),
             model: Self::model_with(Some("epsg:2154")),
         }
     }
@@ -148,6 +151,7 @@ impl Build for Fake {
         if self.log.is_some() {
             names.push("therion.log");
         }
+        names.extend(&self.extra);
         for name in names {
             let relative = format!("{folder}/{name}");
             let bytes: &[u8] = match name {
@@ -179,6 +183,7 @@ pub(crate) fn targets() -> Vec<Target> {
                 format!("{}/data.th", &thconfig[..6]),
             ],
             exports: true,
+            counts: None,
         })
         .collect()
 }

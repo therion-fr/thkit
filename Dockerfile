@@ -40,6 +40,9 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
 COPY crates crates
+# The commit of thkit: the commands print it at the head of their log. Declared here, so that a new
+# commit does not invalidate the layers above.
+ARG THKIT_REVISION=
 RUN cargo build --release --locked -p thkit-cli && cp target/release/thkit /usr/local/bin/thkit
 
 FROM ${NODE} AS node

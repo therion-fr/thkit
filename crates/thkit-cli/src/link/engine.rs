@@ -5,13 +5,16 @@
 //! ngkarst, then writes the issue once. The issue is the source of truth: a failed write in
 //! ngkarst leaves a row that the next `link-update` brings back in line.
 
+use std::fmt::Write as _;
+
 use thkit_forge::tracking::{self, ABSENT, CavityRef, Proposal, SyncAction, Tracking};
 use thkit_forge::{Forge, Language};
-use thkit_ngkarst::{Cavity, Entrance};
+use thkit_ngkarst::{Cavity, Entrance, Error as NgkError, Folder};
 
-use super::clues::{Decision, Facts, candidates, decide, plain};
+use super::clues::{Decision, Facts, MAX_DISTANCE_METRES, candidates, decide, plain};
 use super::{EntranceSource, MAX_REFERENCE, Ngkarst, NoEntrances, ProjectInfo, reference, title};
 use crate::Error;
+use crate::publish::engine::code_safe;
 
 /// The command that runs the pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +39,78 @@ pub(crate) struct UpdateOptions {
     pub(crate) no_history: bool,
 }
 
+/// How a project ends a pass. Each project has one kind, so the counts of the report add up to the
+/// number of projects (rule L-30).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// The folder is in line with the link.
+    Linked,
+    /// A human ticked `Do not publish`.
+    NotPublished,
+    /// Proposals wait for a human, or `link-init` did not decide the row yet.
+    Waiting,
+    NoCandidate,
+    NoExport,
+    /// Therion failed at the last decision: the row cannot be linked without a human.
+    TherionFails,
+    /// A human or Git changed the row, and only `link-update` may apply that change.
+    Left,
+    Error,
+}
+
+/// The number of projects of each [`Kind`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Tally {
+    pub(crate) linked: usize,
+    pub(crate) not_published: usize,
+    pub(crate) waiting: usize,
+    pub(crate) no_candidate: usize,
+    pub(crate) no_export: usize,
+    pub(crate) therion_fails: usize,
+    pub(crate) left: usize,
+    pub(crate) in_error: usize,
+}
+
+impl Tally {
+    fn add(&mut self, kind: Kind) {
+        let count = match kind {
+            Kind::Linked => &mut self.linked,
+            Kind::NotPublished => &mut self.not_published,
+            Kind::Waiting => &mut self.waiting,
+            Kind::NoCandidate => &mut self.no_candidate,
+            Kind::NoExport => &mut self.no_export,
+            Kind::TherionFails => &mut self.therion_fails,
+            Kind::Left => &mut self.left,
+            Kind::Error => &mut self.in_error,
+        };
+        *count += 1;
+    }
+
+    /// The last line of the report. `errors` counts every error of the pass: an error of a row
+    /// whose project left Git is no error of a project.
+    fn line(&self, projects: usize, errors: usize) -> String {
+        let mut line = format!(
+            "{projects} projects: {} linked, {} not published, {} waiting for a human, \
+             {} no candidate, {} no export, {} Therion fails, {} in error",
+            self.linked,
+            self.not_published,
+            self.waiting,
+            self.no_candidate,
+            self.no_export,
+            self.therion_fails,
+            self.in_error
+        );
+        if self.left > 0 {
+            let _ = write!(line, ", {} left to link-update", self.left);
+        }
+        let others = errors.saturating_sub(self.in_error);
+        if others > 0 {
+            let _ = write!(line, "; {others} rows without a project in error");
+        }
+        line
+    }
+}
+
 /// What a pass did.
 #[derive(Debug, Default)]
 pub(crate) struct Summary {
@@ -43,10 +118,8 @@ pub(crate) struct Summary {
     pub(crate) lines: Vec<String>,
     /// Rows that ended in an error (rule L-26).
     pub(crate) errors: usize,
-    /// Links written or kept in line.
-    pub(crate) linked: usize,
-    /// Projects that wait for a human.
-    pub(crate) waiting: usize,
+    /// The projects, by the state that the pass leaves them in.
+    pub(crate) tally: Tally,
     /// What the write of the issue did; `None` for a dry run.
     pub(crate) issue: Option<SyncAction>,
 }
@@ -69,6 +142,13 @@ pub(crate) struct Engine<'a> {
     /// keeps its folder (rule L-22).
     pub(crate) exists: &'a dyn Fn(&str) -> bool,
 }
+
+/// The state of a row between the rename of its `thconfig` and the work on its folder: it is never
+/// written in the issue.
+const RENAMED: &str = "renamed";
+
+/// The `thconfig` that Git renamed: old path, new path.
+type Renames<'a> = &'a [(String, String)];
 
 /// A change of the issue, made after the merge of the projects.
 #[derive(Debug)]
@@ -97,35 +177,36 @@ struct Row {
     cavity: Option<String>,
     do_not_publish: bool,
     last_run: String,
-    has_proposals: bool,
+    proposals: usize,
 }
 
 /// The result of the work on a row.
 struct Outcome {
     state: String,
+    kind: Kind,
+    /// The pass has to count and report the error.
     failed: bool,
 }
 
 impl Outcome {
-    fn ok(state: impl Into<String>) -> Self {
+    fn ok(kind: Kind, state: impl Into<String>) -> Self {
         Self {
             state: state.into(),
+            kind,
             failed: false,
         }
     }
 
     /// A failure that the pass counted and reported already: the state goes in the row as it is.
     fn counted(state: String) -> Self {
-        Self {
-            state,
-            failed: false,
-        }
+        Self::ok(Kind::Error, state)
     }
 
     fn error(error: &dyn std::fmt::Display) -> Self {
         let text = plain(&error.to_string());
         Self {
             state: format!("error: {}", text.chars().take(150).collect::<String>()),
+            kind: Kind::Error,
             failed: true,
         }
     }
@@ -140,6 +221,36 @@ struct Pass {
     ngkarst_entrances: Option<Vec<Entrance>>,
 }
 
+impl Pass {
+    /// Reports a project that the pass leaves as it is.
+    fn leave(&mut self, kind: Kind, thconfig: &str, proposals: usize) {
+        self.summary
+            .lines
+            .push(format!("{thconfig}: {}", waiting_line(kind, proposals)));
+    }
+}
+
+/// Reports the projects whose path the issue cannot hold (rule S-33).
+fn refuse(pass: &mut Pass, refused: &[&ProjectInfo]) {
+    for project in refused {
+        pass.summary.errors += 1;
+        pass.summary.tally.add(Kind::Error);
+        pass.summary.lines.push(format!(
+            "{}: error: the path holds `|`, a backtick or a line break",
+            project.thconfig.escape_debug()
+        ));
+    }
+}
+
+/// The kind of a row that a human or an earlier pass settled.
+fn settled_kind(row: &Row) -> Kind {
+    if row.do_not_publish {
+        Kind::NotPublished
+    } else {
+        Kind::Linked
+    }
+}
+
 /// The state that a row in line with ngkarst carries (rule L-23): a human who changes the
 /// cavity or the box makes it differ.
 fn applied_marker(row: &Row) -> Option<String> {
@@ -147,6 +258,57 @@ fn applied_marker(row: &Row) -> Option<String> {
         Some("not published".to_owned())
     } else {
         row.cavity.as_ref().map(|uuid| format!("ok {uuid}"))
+    }
+}
+
+/// A cavity for the report: its name, if ngkarst knows it, and its uuid.
+fn cavity_text(cavities: &[Cavity], uuid: &str) -> String {
+    match cavities.iter().find(|cavity| cavity.uuid == uuid) {
+        Some(cavity) => format!("{} ({uuid})", code_safe(&cavity.name)),
+        None => uuid.to_owned(),
+    }
+}
+
+/// A folder for the report: its title, its uuid and its cavity.
+fn folder_text(cavities: &[Cavity], folder: &Folder) -> String {
+    let place = folder.cavity.as_deref().map_or_else(
+        || "outside a cavity".to_owned(),
+        |uuid| format!("on the cavity {}", cavity_text(cavities, uuid)),
+    );
+    format!("`{}` ({}) {place}", code_safe(&folder.title), folder.uuid)
+}
+
+/// `true` if ngkarst gives the position of this entrance, and the entrance is on this cavity.
+fn is_placed_on(entrance: &Entrance, cavity: &str) -> bool {
+    entrance.position.is_some()
+        && entrance
+            .cavity
+            .as_ref()
+            .is_some_and(|known| known.uuid == cavity)
+}
+
+/// Why a row without a link has none, for a row that the pass leaves as it is.
+fn waiting_kind(row: &Row, project: &ProjectInfo) -> Kind {
+    match row.last_run.as_str() {
+        _ if project.exports.is_empty() => Kind::NoExport,
+        "no export" => Kind::NoExport,
+        "no candidate" => Kind::NoCandidate,
+        "therion fails" => Kind::TherionFails,
+        _ => Kind::Waiting,
+    }
+}
+
+/// The line of a project without a link that the pass leaves as it is.
+fn waiting_line(kind: Kind, proposals: usize) -> String {
+    let count = format!("{proposals} proposals in the tracking issue");
+    match kind {
+        Kind::NoExport => "no export".to_owned(),
+        Kind::NoCandidate => "no candidate".to_owned(),
+        Kind::TherionFails if proposals == 0 => "Therion failed at the last decision".to_owned(),
+        Kind::TherionFails => format!("Therion failed at the last decision, {count}"),
+        Kind::Left => "left to link-update".to_owned(),
+        _ if proposals == 0 => "waiting for a decision of link-init".to_owned(),
+        _ => format!("waiting for a human, {count}"),
     }
 }
 
@@ -171,24 +333,15 @@ impl Engine<'_> {
         let before = existing.map_or_else(Tracking::default, |(_, tracking)| tracking);
         let cavities = self.ngkarst.cavities()?;
         let mut pass = Pass::default();
+        let total = projects.len();
         // A path that the issue cannot hold stops its project, before any call (rule S-33).
         let (projects, refused): (Vec<&ProjectInfo>, Vec<&ProjectInfo>) = projects
             .iter()
             .partition(|project| !project.thconfig.contains(['|', '`', '\n', '\r']));
-        for project in &refused {
-            pass.summary.errors += 1;
-            pass.summary.lines.push(format!(
-                "{}: error: the path holds `|`, a backtick or a line break",
-                project.thconfig.escape_debug()
-            ));
-        }
-        let renames: &[(String, String)] = match mode {
-            Mode::Init(_) => &[],
-            Mode::Update(options) => &options.renames,
-        };
-        let left_to_update: &[(String, String)] = match mode {
-            Mode::Init(renames) => renames,
-            Mode::Update(_) => &[],
+        refuse(&mut pass, &refused);
+        let (renames, left_to_update): (Renames<'_>, Renames<'_>) = match mode {
+            Mode::Init(renames) => (&[], renames),
+            Mode::Update(options) => (&options.renames, &[]),
         };
         let mut handled_gone: Vec<&str> = Vec::new();
         for project in &projects {
@@ -198,6 +351,8 @@ impl Engine<'_> {
                     && row_of(&before, &project.thconfig).is_none_or(|row| is_blank(&row))
             }) {
                 keep_state(&mut pass, &before, &project.thconfig);
+                pass.summary.tally.add(Kind::Left);
+                pass.leave(Kind::Left, &project.thconfig, 0);
                 continue;
             }
             let rename = renames
@@ -207,22 +362,21 @@ impl Engine<'_> {
                     // The new path has no link yet, or a blank row that an earlier try left.
                     row_of(&before, from)
                         .is_some_and(|row| row.cavity.is_some() || row.do_not_publish)
-                        && row_of(&before, &project.thconfig).is_none_or(|row| {
-                            row.cavity.is_none() && !row.do_not_publish && !row.has_proposals
-                        })
+                        && row_of(&before, &project.thconfig).is_none_or(|row| is_blank(&row))
                 });
             let mut row = row_of(&before, &project.thconfig);
             if let Some((from, _)) = rename {
                 // A renamed `thconfig` takes the link of its old path (rule L-24).
                 row = row_of(&before, from);
                 if let Some(row) = row.as_mut() {
-                    "renamed".clone_into(&mut row.last_run);
+                    RENAMED.clone_into(&mut row.last_run);
                 }
                 handled_gone.push(from);
-                match self.rename_folder(&mut pass, from, &project.thconfig) {
+                match self.rename_folder(&mut pass, &cavities, from, &project.thconfig) {
                     Err(state) => {
                         // The link stays on the old row: the next pass tries again.
                         pass.summary.errors += 1;
+                        pass.summary.tally.add(Kind::Error);
                         pass.summary
                             .lines
                             .push(format!("{}: {state}", project.thconfig));
@@ -244,12 +398,15 @@ impl Engine<'_> {
                 if self.dry_run {
                     // The folder has no new reference yet: do not report a creation.
                     let state = row.as_ref().and_then(applied_marker).unwrap_or_default();
-                    pass.summary.linked += 1;
+                    pass.summary
+                        .tally
+                        .add(row.as_ref().map_or(Kind::Linked, settled_kind));
                     pass.found.push((project.thconfig.clone(), state));
                     continue;
                 }
             }
             let outcome = self.project(&mut pass, &cavities, project, row.as_ref(), mode);
+            pass.summary.tally.add(outcome.kind);
             if outcome.failed {
                 pass.summary.errors += 1;
                 pass.summary
@@ -258,7 +415,14 @@ impl Engine<'_> {
             }
             pass.found.push((project.thconfig.clone(), outcome.state));
         }
-        self.rows_that_left(&mut pass, &before, &projects, &handled_gone, mode);
+        self.rows_that_left(
+            &mut pass,
+            &before,
+            &cavities,
+            &projects,
+            &handled_gone,
+            mode,
+        );
         // `link-init` never moves a commit that exists: the renames and the deletions since that
         // commit are the work of `link-update`. An issue without commit has no such work, so
         // `link-init` sets it (rule L-27).
@@ -267,7 +431,7 @@ impl Engine<'_> {
         } else {
             head
         };
-        self.write(pass, projects.len(), head)
+        self.write(pass, total, head)
     }
 
     /// The rows whose project left Git. `link-update` deletes their folder; `link-init` keeps
@@ -276,6 +440,7 @@ impl Engine<'_> {
         &self,
         pass: &mut Pass,
         before: &Tracking,
+        cavities: &[Cavity],
         projects: &[&ProjectInfo],
         handled_gone: &[&str],
         mode: &Mode,
@@ -325,7 +490,7 @@ impl Engine<'_> {
             } else if link.last_run != ABSENT
                 && !handled_gone.contains(&link.thconfig.as_str())
                 && let Err(state) =
-                    self.delete_folders(pass, &link.thconfig, "the thconfig is gone")
+                    self.delete_folders(pass, cavities, &link.thconfig, "the thconfig is gone")
             {
                 // `absent` would hide the failure: the next pass tries again.
                 pass.edits.push(Edit::SetState {
@@ -343,10 +508,8 @@ impl Engine<'_> {
         projects: usize,
         head: Option<&str>,
     ) -> Result<Summary, Error> {
-        pass.summary.lines.push(format!(
-            "{} projects: {} linked, {} waiting, {} in error",
-            projects, pass.summary.linked, pass.summary.waiting, pass.summary.errors
-        ));
+        let line = pass.summary.tally.line(projects, pass.summary.errors);
+        pass.summary.lines.push(line);
         if self.dry_run {
             pass.summary
                 .lines
@@ -360,7 +523,7 @@ impl Engine<'_> {
             tracking::sync_with(self.forge, &pass.found, commit, self.language, |tracking| {
                 apply_edits(tracking, edits);
             });
-        let (_, _, action) = match synced {
+        let (issue, _, action) = match synced {
             Ok(done) => done,
             Err(error) => {
                 // The folders of ngkarst may have changed: the report must not be lost.
@@ -370,6 +533,11 @@ impl Engine<'_> {
                 return Err(error.into());
             }
         };
+        pass.summary.lines.push(format!(
+            "tracking issue #{}: {}",
+            issue.number,
+            action.word()
+        ));
         pass.summary.issue = Some(action);
         Ok(pass.summary)
     }
@@ -391,7 +559,7 @@ impl Engine<'_> {
             // No row: a new project (rule L-22, last line). A folder of a deleted row goes.
             if update.is_some()
                 && let Err(state) =
-                    self.delete_folders(pass, &project.thconfig, "the row was removed")
+                    self.delete_folders(pass, cavities, &project.thconfig, "the row was removed")
             {
                 // `delete_folders` counted and reported the error already.
                 return Outcome::counted(state);
@@ -405,7 +573,8 @@ impl Engine<'_> {
             && update.is_some()
             && (row.last_run.starts_with("error:") || row.last_run.starts_with("ok "))
         {
-            if let Err(state) = self.delete_folders(pass, &project.thconfig, "the row was removed")
+            if let Err(state) =
+                self.delete_folders(pass, cavities, &project.thconfig, "the row was removed")
             {
                 return Outcome::counted(state);
             }
@@ -414,7 +583,7 @@ impl Engine<'_> {
         if waiting {
             // A row that Therion left undecided is decided again once Therion works.
             let undecided = update.is_none()
-                && (!row.has_proposals || row.last_run == "therion fails")
+                && (row.proposals == 0 || row.last_run == "therion fails")
                 // A cleared cavity or a failed deletion is the work of `link-update`: it deletes
                 // the old folder first.
                 && !row.last_run.starts_with("ok ")
@@ -423,23 +592,100 @@ impl Engine<'_> {
             return if undecided {
                 self.decide(pass, cavities, project)
             } else {
-                pass.summary.waiting += 1;
-                Outcome::ok(row.last_run.clone())
+                let pending = update.is_none()
+                    && (row.last_run.starts_with("ok ") || row.last_run.starts_with("error:"));
+                let kind = if pending {
+                    Kind::Left
+                } else {
+                    waiting_kind(row, project)
+                };
+                pass.leave(kind, &project.thconfig, row.proposals);
+                Outcome::ok(kind, row.last_run.clone())
             };
         }
+        let in_line = applied_marker(row).is_some_and(|marker| marker == row.last_run);
+        let settled = settled_kind(row);
         let Some(options) = update else {
             // `link-init` leaves the rows that a human or an earlier pass settled.
-            return Outcome::ok(row.last_run.clone());
-        };
-        let in_line = applied_marker(row).is_some_and(|marker| marker == row.last_run);
-        if !options.all && in_line && !options.changed.contains(&project.thconfig) {
-            // A project that is not published is not linked.
-            if !row.do_not_publish {
-                pass.summary.linked += 1;
+            let kind = if in_line { settled } else { Kind::Left };
+            if kind == Kind::Left {
+                pass.leave(kind, &project.thconfig, 0);
             }
-            return Outcome::ok(row.last_run.clone());
+            return Outcome::ok(kind, row.last_run.clone());
+        };
+        if !options.all && in_line && !options.changed.contains(&project.thconfig) {
+            return Outcome::ok(settled, row.last_run.clone());
         }
-        self.settle(pass, cavities, &project.thconfig, row)
+        let outcome = self.settle(pass, cavities, &project.thconfig, row);
+        // A rename moves a link that was checked when a human wrote it.
+        if !in_line && row.last_run != RENAMED && outcome.kind == Kind::Linked {
+            self.check_clues(pass, cavities, project, row);
+        }
+        outcome
+    }
+
+    /// Warns if no clue points to the cavity that a human wrote (rule L-31). The names come first:
+    /// Therion runs only if they do not agree.
+    fn check_clues(
+        &mut self,
+        pass: &mut Pass,
+        cavities: &[Cavity],
+        project: &ProjectInfo,
+        row: &Row,
+    ) {
+        let Some(cavity) = row.cavity.as_deref() else {
+            return;
+        };
+        let mut facts = Facts {
+            thconfig: project.thconfig.clone(),
+            exports: project.exports.clone(),
+            entrances: Vec::new(),
+        };
+        let supported = |facts: &Facts, entrances: &[Entrance]| {
+            candidates(facts, cavities, entrances)
+                .iter()
+                .any(|candidate| candidate.uuid == cavity)
+        };
+        if supported(&facts, &[]) {
+            return;
+        }
+        let entrances = match self.known_entrances(pass) {
+            Err(error) => format!("ngkarst does not give its entrances: {error}"),
+            Ok(known) if !known.iter().any(|entrance| is_placed_on(entrance, cavity)) => {
+                "ngkarst has no position for an entrance of the cavity".to_owned()
+            }
+            Ok(known) => match self.entrances.entrances(project) {
+                Ok(positions) if positions.is_empty() => {
+                    "the project declares no entrance".to_owned()
+                }
+                Ok(positions) => {
+                    facts.entrances = positions;
+                    if supported(&facts, known) {
+                        return;
+                    }
+                    format!("no entrance within {MAX_DISTANCE_METRES} m")
+                }
+                Err(NoEntrances::NotGeoreferenced) => "the project is not georeferenced".to_owned(),
+                Err(NoEntrances::Failed(reason)) => {
+                    format!("Therion fails: {}", thkit_visit::summary_line(&reason))
+                }
+            },
+        };
+        pass.summary.lines.push(format!(
+            "{}: warning: no clue supports the link to {}: the names of the directory and of the \
+             exports do not agree with it, {}; check the cavity in the tracking issue",
+            project.thconfig,
+            cavity_text(cavities, cavity),
+            code_safe(&entrances)
+        ));
+    }
+
+    /// The entrances of ngkarst, read once in a pass.
+    fn known_entrances<'p>(&self, pass: &'p mut Pass) -> Result<&'p [Entrance], NgkError> {
+        if pass.ngkarst_entrances.is_none() {
+            pass.ngkarst_entrances = Some(self.ngkarst.entrances()?);
+        }
+        Ok(pass.ngkarst_entrances.as_deref().unwrap_or_default())
     }
 
     /// Brings the folder of a row in line with it (rules L-22, L-23).
@@ -468,71 +714,77 @@ impl Engine<'_> {
         }
         if row.do_not_publish {
             if let Some(folder) = folders.first() {
-                pass.summary.lines.push(format!(
-                    "{thconfig}: {}delete the folder (not published)",
-                    self.would()
-                ));
                 if !self.dry_run
                     && let Err(error) = self.ngkarst.delete_folder(&folder.uuid)
                 {
                     return Outcome::error(&error);
                 }
+                pass.summary.lines.push(format!(
+                    "{thconfig}: {} the folder {} (not published)",
+                    self.verb("delete", "deleted"),
+                    folder_text(cavities, folder)
+                ));
             }
-            return Outcome::ok("not published");
+            return Outcome::ok(Kind::NotPublished, "not published");
         }
         let Some(cavity) = row.cavity.as_deref() else {
-            return Outcome::ok(row.last_run.clone());
+            return Outcome::ok(Kind::Waiting, row.last_run.clone());
         };
         if !cavities.iter().any(|known| known.uuid == cavity) {
             pass.summary.errors += 1;
             pass.summary
                 .lines
                 .push(format!("{thconfig}: the cavity {cavity} is not in ngkarst"));
-            return Outcome::ok("cavity not found");
+            return Outcome::ok(Kind::Error, "cavity not found");
         }
         let marker = format!("ok {cavity}");
         match folders.first() {
             None => {
-                pass.summary
-                    .lines
-                    .push(format!("{thconfig}: {}create the folder", self.would()));
-                if !self.dry_run
-                    && let Err(error) =
-                        self.ngkarst
-                            .create_folder(cavity, &title(thconfig), &reference)
-                {
-                    return Outcome::error(&error);
-                }
+                let title = title(thconfig);
+                let place = format!("on the cavity {}", cavity_text(cavities, cavity));
+                let line = if self.dry_run {
+                    format!("would create the folder `{}` {place}", code_safe(&title))
+                } else {
+                    match self.ngkarst.create_folder(cavity, &title, &reference) {
+                        Ok(folder) => format!(
+                            "created the folder `{}` ({}) {place}",
+                            code_safe(&title),
+                            folder.uuid
+                        ),
+                        Err(error) => return Outcome::error(&error),
+                    }
+                };
+                pass.summary.lines.push(format!("{thconfig}: {line}"));
             }
             Some(folder) if folder.cavity.as_deref() != Some(cavity) => {
-                pass.summary.lines.push(format!(
-                    "{thconfig}: {}move the folder to {cavity}",
-                    self.would()
-                ));
                 if !self.dry_run
                     && let Err(error) = self.ngkarst.move_folder(&folder.uuid, cavity)
                 {
                     return Outcome::error(&error);
                 }
+                pass.summary.lines.push(format!(
+                    "{thconfig}: {} the folder {} to the cavity {}",
+                    self.verb("move", "moved"),
+                    folder_text(cavities, folder),
+                    cavity_text(cavities, cavity)
+                ));
             }
             Some(_) => {}
         }
-        pass.summary.linked += 1;
-        Outcome::ok(marker)
+        Outcome::ok(Kind::Linked, marker)
     }
 
     /// The decision of `link-init` for one project (rules L-10 to L-12).
     fn decide(&mut self, pass: &mut Pass, cavities: &[Cavity], project: &ProjectInfo) -> Outcome {
         if project.exports.is_empty() {
-            return Outcome::ok("no export");
+            pass.summary
+                .lines
+                .push(format!("{}: no export", project.thconfig));
+            return Outcome::ok(Kind::NoExport, "no export");
         }
-        if pass.ngkarst_entrances.is_none() {
-            match self.ngkarst.entrances() {
-                Ok(entrances) => pass.ngkarst_entrances = Some(entrances),
-                Err(error) => return Outcome::error(&error),
-            }
+        if let Err(error) = self.known_entrances(pass) {
+            return Outcome::error(&error);
         }
-        let known = pass.ngkarst_entrances.as_deref().unwrap_or_default();
         let (positions, therion_failed) = match self.entrances.entrances(project) {
             Ok(positions) => (positions, false),
             // No position to read, and nothing wrong: the project gives no coordinates clue
@@ -556,25 +808,30 @@ impl Engine<'_> {
             exports: project.exports.clone(),
             entrances: positions,
         };
-        let waiting_state = |text: &str| {
+        let unlinked = |kind: Kind, text: &str| {
             if therion_failed {
-                "therion fails".to_owned()
+                Outcome::ok(Kind::TherionFails, "therion fails")
             } else {
-                text.to_owned()
+                Outcome::ok(kind, text)
             }
         };
         // Without the entrances the clues are incomplete: a link would rest on a part of them
         // (rule L-09).
-        let decision = match decide(candidates(&facts, cavities, known)) {
+        let decision = match decide(candidates(
+            &facts,
+            cavities,
+            pass.ngkarst_entrances.as_deref().unwrap_or_default(),
+        )) {
             Decision::Link(candidate) if therion_failed => Decision::Propose(vec![candidate]),
             other => other,
         };
         match decision {
             Decision::Link(candidate) => {
                 pass.summary.lines.push(format!(
-                    "{}: link to {} ({})",
+                    "{}: link to {} ({}): {}",
                     project.thconfig,
-                    candidate.name,
+                    code_safe(&candidate.name),
+                    candidate.uuid,
                     candidate.clue_text()
                 ));
                 pass.edits.push(Edit::SetCavity {
@@ -585,14 +842,13 @@ impl Engine<'_> {
                     cavity: Some(candidate.uuid),
                     do_not_publish: false,
                     last_run: String::new(),
-                    has_proposals: false,
+                    proposals: 0,
                 };
                 self.settle(pass, cavities, &project.thconfig, &row)
             }
             Decision::Propose(list) => {
-                pass.summary.waiting += 1;
                 pass.summary.lines.push(format!(
-                    "{}: waits for a human, {} proposals",
+                    "{}: waiting for a human, {} proposals:",
                     project.thconfig,
                     list.len()
                 ));
@@ -615,21 +871,26 @@ impl Engine<'_> {
                     thconfig: project.thconfig.clone(),
                     texts,
                 });
-                Outcome::ok(waiting_state("waiting"))
+                unlinked(Kind::Waiting, "waiting")
             }
             Decision::NoCandidate => {
-                pass.summary.waiting += 1;
                 pass.summary
                     .lines
                     .push(format!("{}: no candidate", project.thconfig));
-                Outcome::ok(waiting_state("no candidate"))
+                unlinked(Kind::NoCandidate, "no candidate")
             }
         }
     }
 
     /// The folder of a renamed `thconfig` takes the new reference (rule L-24). `Err` gives the
     /// state of the row: the rename failed, and the link must not move.
-    fn rename_folder(&self, pass: &mut Pass, from: &str, to: &str) -> Result<(), String> {
+    fn rename_folder(
+        &self,
+        pass: &mut Pass,
+        cavities: &[Cavity],
+        from: &str,
+        to: &str,
+    ) -> Result<(), String> {
         let old = reference(self.repository, from);
         let new = reference(self.repository, to);
         if new.chars().count() > MAX_REFERENCE {
@@ -639,15 +900,16 @@ impl Engine<'_> {
         }
         match self.ngkarst.find_folders(&old) {
             Ok(folders) if folders.len() == 1 => {
-                pass.summary.lines.push(format!(
-                    "{to}: {}follow the rename of {from} in its folder",
-                    self.would()
-                ));
                 if !self.dry_run
                     && let Err(error) = self.ngkarst.set_folder_reference(&folders[0].uuid, &new)
                 {
                     return Err(Outcome::error(&error).state);
                 }
+                pass.summary.lines.push(format!(
+                    "{to}: {} the rename of {from} in the folder {}",
+                    self.verb("follow", "followed"),
+                    folder_text(cavities, &folders[0])
+                ));
                 Ok(())
             }
             Ok(folders) if folders.len() > 1 => Err(Outcome::error(&format!(
@@ -662,7 +924,13 @@ impl Engine<'_> {
 
     /// Deletes the folder of a `thconfig`, if exactly one has its reference (rule L-23). `Err`
     /// gives the state of the row.
-    fn delete_folders(&self, pass: &mut Pass, thconfig: &str, why: &str) -> Result<(), String> {
+    fn delete_folders(
+        &self,
+        pass: &mut Pass,
+        cavities: &[Cavity],
+        thconfig: &str,
+        why: &str,
+    ) -> Result<(), String> {
         let reference = reference(self.repository, thconfig);
         let failed = |pass: &mut Pass, state: String| {
             pass.summary.errors += 1;
@@ -671,15 +939,16 @@ impl Engine<'_> {
         };
         match self.ngkarst.find_folders(&reference) {
             Ok(folders) if folders.len() == 1 => {
-                pass.summary.lines.push(format!(
-                    "{thconfig}: {}delete the folder ({why})",
-                    self.would()
-                ));
                 if !self.dry_run
                     && let Err(error) = self.ngkarst.delete_folder(&folders[0].uuid)
                 {
                     return failed(pass, Outcome::error(&error).state);
                 }
+                pass.summary.lines.push(format!(
+                    "{thconfig}: {} the folder {} ({why})",
+                    self.verb("delete", "deleted"),
+                    folder_text(cavities, &folders[0])
+                ));
                 Ok(())
             }
             Ok(folders) if folders.len() > 1 => failed(
@@ -695,8 +964,14 @@ impl Engine<'_> {
         }
     }
 
-    fn would(&self) -> &'static str {
-        if self.dry_run { "would " } else { "" }
+    /// The verb of an action: the action is done when the report tells it, or a dry run only says
+    /// what a pass would do.
+    fn verb(&self, infinitive: &str, past: &str) -> String {
+        if self.dry_run {
+            format!("would {infinitive}")
+        } else {
+            past.to_owned()
+        }
     }
 }
 
@@ -712,7 +987,7 @@ fn keep_state(pass: &mut Pass, before: &Tracking, thconfig: &str) {
 
 /// A row without cavity, choice or proposal: nothing a human or `link-init` decided.
 fn is_blank(row: &Row) -> bool {
-    row.cavity.is_none() && !row.do_not_publish && !row.has_proposals
+    row.cavity.is_none() && !row.do_not_publish && row.proposals == 0
 }
 
 fn row_of(tracking: &Tracking, thconfig: &str) -> Option<Row> {
@@ -724,10 +999,11 @@ fn row_of(tracking: &Tracking, thconfig: &str) -> Option<Row> {
         cavity: link.cavity.as_ref().map(|cavity| cavity.uuid.clone()),
         do_not_publish: link.do_not_publish,
         last_run: link.last_run.clone(),
-        has_proposals: tracking
+        proposals: tracking
             .proposals
             .iter()
-            .any(|proposal| proposal.thconfig == thconfig),
+            .filter(|proposal| proposal.thconfig == thconfig)
+            .count(),
     })
 }
 
@@ -1156,7 +1432,7 @@ mod tests {
         ];
         let summary = pass(&forge, &ngkarst, &projects, &Mode::Init(Vec::new()), false);
         assert_eq!(ngkarst.writes(), Vec::<String>::new());
-        assert_eq!(summary.waiting, 1);
+        assert_eq!(summary.tally.waiting, 1);
         let tracking = forge.tracking();
         let settled = tracking
             .links
@@ -1598,7 +1874,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(summary.waiting, 1);
+        assert_eq!(summary.tally.waiting, 1);
         assert!(forge.tracking().proposals[0].text.contains("entrance 56 m"));
 
         // Two clues: the entrance and the name of the folder.
@@ -1613,7 +1889,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(summary.linked, 1, "{:?}", summary.lines);
+        assert_eq!(summary.tally.linked, 1, "{:?}", summary.lines);
 
         // Therion fails: the other clues still work, and the row says it.
         let forge = Forges::default();
@@ -1659,7 +1935,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(summary.linked, 1, "{:?}", summary.lines);
+        assert_eq!(summary.tally.linked, 1, "{:?}", summary.lines);
         assert!(summary.lines.iter().any(|line| {
             line == &format!("{P9_CONFIG}: no entrance: the project is not georeferenced")
         }));
@@ -1667,7 +1943,7 @@ mod tests {
             !summary
                 .lines
                 .iter()
-                .any(|line| line.contains("Therion fails"))
+                .any(|line| line.contains(": Therion fails"))
         );
 
         // With one clue only, the row waits as for any project, and it does not say that Therion
@@ -1682,7 +1958,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(summary.waiting, 1, "{:?}", summary.lines);
+        assert_eq!(summary.tally.waiting, 1, "{:?}", summary.lines);
         assert_ne!(forge.tracking().links[0].last_run, "therion fails");
 
         // A failure of Therion keeps the old rule: two clues do not link, the row says why.
@@ -1697,7 +1973,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!((summary.linked, summary.waiting), (0, 1));
+        assert_eq!((summary.tally.linked, summary.tally.therion_fails), (0, 1));
         assert_eq!(forge.tracking().links[0].last_run, "therion fails");
     }
 
@@ -1929,8 +2205,8 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(summary.linked, 0);
-        assert_eq!(summary.waiting, 1);
+        assert_eq!(summary.tally.linked, 0);
+        assert_eq!(summary.tally.therion_fails, 1);
         assert_eq!(ngkarst.writes(), Vec::<String>::new());
         assert_eq!(forge.tracking().links[0].last_run, "therion fails");
         assert_eq!(forge.tracking().proposals.len(), 1);
@@ -1943,7 +2219,212 @@ mod tests {
             &Mode::Init(Vec::new()),
             false,
         );
-        assert_eq!(summary.linked, 1, "{:?}", summary.lines);
+        assert_eq!(summary.tally.linked, 1, "{:?}", summary.lines);
         assert_eq!(forge.tracking().proposals.len(), 0);
+    }
+
+    /// The table of the run of the ticket #25: 26 projects, 17 of them linked.
+    #[test]
+    fn each_project_counts_once_and_each_project_without_a_link_is_named() {
+        let ok = format!("ok {P9}");
+        let mut rows: Vec<(String, Option<&str>, &str)> = (0..17)
+            .map(|index| (format!("linked/{index}/thconfig"), Some(P9), ok.as_str()))
+            .collect();
+        for (state, count) in [
+            ("waiting", 4),
+            ("no candidate", 2),
+            ("no export", 1),
+            ("therion fails", 2),
+        ] {
+            for index in 0..count {
+                rows.push((format!("{state}/{index}/thconfig"), None, state));
+            }
+        }
+        let table: Vec<_> = rows
+            .iter()
+            .map(|(path, cavity, state)| (path.as_str(), *cavity, false, *state))
+            .collect();
+        let proposals = ["waiting/0/thconfig", "waiting/0/thconfig"];
+        let forge = Forges::with_rows(&table, &proposals);
+        let ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9")]);
+        let projects: Vec<ProjectInfo> = rows
+            .iter()
+            .map(|(path, _, state)| {
+                let exports: &[&str] = if *state == "no export" {
+                    &[]
+                } else {
+                    &["plan"]
+                };
+                project(path, exports)
+            })
+            .collect();
+        let summary = pass(&forge, &ngkarst, &projects, &update(), false);
+        let report = summary.lines.join("\n");
+        for line in [
+            "waiting/0/thconfig: waiting for a human, 2 proposals in the tracking issue",
+            "waiting/1/thconfig: waiting for a decision of link-init",
+            "no candidate/1/thconfig: no candidate",
+            "no export/0/thconfig: no export",
+            "therion fails/1/thconfig: Therion failed at the last decision",
+            "26 projects: 17 linked, 0 not published, 4 waiting for a human, 2 no candidate, \
+             1 no export, 2 Therion fails, 0 in error",
+            "tracking issue #1: updated",
+        ] {
+            assert!(summary.lines.iter().any(|l| l == line), "{line}\n{report}");
+        }
+        // 9 projects without a link, the counts, the issue: a linked project has no line.
+        assert_eq!(summary.lines.len(), 11, "{report}");
+    }
+
+    #[test]
+    fn an_action_is_told_once_done_with_its_folder_and_its_cavity() {
+        let forge = Forges::with_rows(&[(P9_CONFIG, Some(P9), false, "waiting")], &[]);
+        let projects = [project(P9_CONFIG, &["martel-p9"])];
+        let cavities = [(P9, "Gouffre Martel P9"), (Z1, "Z1")];
+        let down = Memory::with_cavities(&cavities).failing("create_folder");
+        let report = pass(&forge, &down, &projects, &update(), false)
+            .lines
+            .join("\n");
+        assert!(!report.contains("created"), "{report}");
+        assert!(report.contains("1 in error"), "{report}");
+
+        let up = Memory::with_cavities(&cavities);
+        let summary = pass(&forge, &up, &projects, &update(), false);
+        assert_eq!(
+            summary.lines[0],
+            format!(
+                "{P9_CONFIG}: created the folder `P9/cavite.thconfig` (f0) on the cavity \
+                 Gouffre Martel P9 ({P9})"
+            )
+        );
+
+        let forge = Forges::with_rows(&[(P9_CONFIG, Some(Z1), false, &format!("ok {P9}"))], &[]);
+        let summary = pass(&forge, &up, &projects, &update(), false);
+        assert_eq!(
+            summary.lines[0],
+            format!(
+                "{P9_CONFIG}: moved the folder `P9/cavite.thconfig` (f0) on the cavity Gouffre \
+                 Martel P9 ({P9}) to the cavity Z1 ({Z1})"
+            )
+        );
+    }
+
+    #[test]
+    fn init_counts_apart_the_rows_that_it_leaves_to_update() {
+        let forge = Forges::with_rows(
+            &[
+                (P9_CONFIG, Some(P9), false, "waiting"),
+                (Z1_CONFIG, Some(Z1), false, &format!("ok {Z1}")),
+            ],
+            &[],
+        );
+        let ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9"), (Z1, "Z1")]);
+        let projects = [project(P9_CONFIG, &["p"]), project(Z1_CONFIG, &["z"])];
+        let summary = pass(&forge, &ngkarst, &projects, &Mode::Init(Vec::new()), false);
+        assert_eq!((summary.tally.linked, summary.tally.left), (1, 1));
+        assert_eq!(
+            summary.lines[0],
+            format!("{P9_CONFIG}: left to link-update")
+        );
+    }
+
+    /// A source that counts its runs of Therion.
+    struct Counted(Result<Vec<Position>, NoEntrances>, usize);
+
+    impl EntranceSource for Counted {
+        fn entrances(&mut self, _: &ProjectInfo) -> Result<Vec<Position>, NoEntrances> {
+            self.1 += 1;
+            self.0.clone()
+        }
+    }
+
+    const NEAR: Position = Position {
+        latitude: 45.0,
+        longitude: 6.0,
+    };
+
+    /// `link-update` on a link that a human wrote to the cavity `Z1`, whose entrance is at `NEAR`:
+    /// the warnings, and the number of runs of Therion.
+    fn warnings(
+        thconfig: &str,
+        last_run: &str,
+        source: Result<Vec<Position>, NoEntrances>,
+        mode: &Mode,
+    ) -> (Vec<String>, usize) {
+        let forge = Forges::with_rows(&[(thconfig, Some(Z1), false, last_run)], &[]);
+        let mut ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9"), (Z1, "GSF3")]);
+        ngkarst.entrances.push(Entrance {
+            uuid: "e1".to_owned(),
+            name: None,
+            cavity: Some(thkit_ngkarst::CavityRef {
+                uuid: Z1.to_owned(),
+                name: "GSF3".to_owned(),
+            }),
+            position: Some(NEAR),
+        });
+        let mut source = Counted(source, 0);
+        let projects = [project(thconfig, &["plan"])];
+        let summary = pass_with(&forge, &ngkarst, &mut source, &projects, mode, false).unwrap();
+        // The warning never stops the link.
+        assert_eq!(summary.errors, 0, "{:?}", summary.lines);
+        assert_eq!(forge.tracking().links[0].last_run, format!("ok {Z1}"));
+        let found = summary
+            .lines
+            .into_iter()
+            .filter(|line| line.contains("warning: no clue supports"))
+            .collect();
+        (found, source.1)
+    }
+
+    #[test]
+    fn a_link_that_no_clue_supports_gets_a_warning() {
+        let far = Position {
+            latitude: 45.1,
+            longitude: 6.0,
+        };
+        for (source, detail) in [
+            (Ok(Vec::new()), "the project declares no entrance"),
+            (Ok(vec![far]), "no entrance within 100 m"),
+            (
+                Err(NoEntrances::NotGeoreferenced),
+                "the project is not georeferenced",
+            ),
+            (
+                Err(NoEntrances::Failed("log\nerror: no file".to_owned())),
+                "Therion fails: error: no file",
+            ),
+        ] {
+            let (found, runs) = warnings("zone/A1/thconfig", "no candidate", source, &update());
+            assert_eq!((found.len(), runs), (1, 1), "{found:?}");
+            assert!(
+                found[0].starts_with("zone/A1/thconfig: warning:"),
+                "{found:?}"
+            );
+            assert!(found[0].contains(&format!("GSF3 ({Z1})")), "{found:?}");
+            assert!(found[0].contains(detail), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_link_that_a_clue_supports_gets_no_warning() {
+        // The names agree: Therion does not run.
+        let (found, runs) = warnings("zone/GSF3/thconfig", "waiting", Ok(Vec::new()), &update());
+        assert_eq!((found.len(), runs), (0, 0), "{found:?}");
+        // The entrance is at the place of the one of ngkarst.
+        let (found, runs) = warnings("zone/A1/thconfig", "waiting", Ok(vec![NEAR]), &update());
+        assert_eq!((found.len(), runs), (0, 1), "{found:?}");
+    }
+
+    #[test]
+    fn a_link_in_line_is_not_checked_again() {
+        let all = Mode::Update(UpdateOptions {
+            all: true,
+            ..UpdateOptions::default()
+        });
+        for mode in [update(), all] {
+            let ok = format!("ok {Z1}");
+            let (found, runs) = warnings("zone/A1/thconfig", &ok, Ok(Vec::new()), &mode);
+            assert_eq!((found.len(), runs), (0, 0), "{found:?}");
+        }
     }
 }
