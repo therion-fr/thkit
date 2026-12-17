@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.100"
 # See docs/adr/0002-licence-et-nom.md.
 license = "AGPL-3.0-only"
-authors = ["CDS74"]
+authors = ["Tristan Carel <tristan@magicsaleve.fr>"]
 repository = "https://archive.cds74.org/CDS74/thkit"
 readme = "README.md"
 categories = ["parser-implementations", "command-line-utilities"]

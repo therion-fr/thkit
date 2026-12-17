@@ -18,3 +18,7 @@ just image   # build and check the Docker image
 ## Licence
 
 [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`).
+
+## Auteur
+
+Tristan Carel <tristan@magicsaleve.fr> est l'unique auteur de thkit.
