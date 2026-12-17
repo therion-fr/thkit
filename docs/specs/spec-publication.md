@@ -96,7 +96,7 @@ Vocabulaire :
   système de coordonnées. Ce n'est pas une erreur du projet. `check-pr` avertit, sans échouer
   (comme P-24), et le rapport de `therion-update` le dit sur la ligne du projet. L'outil ne lance
   pas TerrainTool et ne dépose pas de relief : l'API refuse ce type dérivé.
-- **P-11** Une sortie de plus de 20 Mo (20 × 1 048 576 octets) est écartée sans essai : la taille
+- **P-11** Une sortie de plus de 25 Mo (25 × 1 048 576 octets) est écartée sans essai : la taille
   maximale d'un compte de service dans un dossier (CDS74/ngkarst#728). Une sortie que ngkarst refuse
   (code 400, 413, 415 ou 422) est écartée aussi. Un autre échec (401, 403, 404, 409, 5xx, transport)
   arrête le projet (P-13). Une sortie écartée n'est pas une erreur du projet : l'issue de suivi la

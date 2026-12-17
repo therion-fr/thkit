@@ -84,7 +84,7 @@ issue de suivi ouverte, la tâche s'arrête : la fermer d'abord.
 
 La tâche compile chaque projet d'un dépôt comme le font `therion-update` et `check-pr` : dans une
 copie propre, avec l'export du modèle `.3d`. Elle liste les projets qui ne compilent pas, avec la
-première ligne d'erreur, et les sorties de plus de 20 Mo. Elle n'écrit ni sur la forge ni sur
+première ligne d'erreur, et les sorties de plus de 25 Mo. Elle n'écrit ni sur la forge ni sur
 ngkarst. Elle a besoin de l'image locale `thkit:local`.
 
 ```sh
@@ -141,7 +141,7 @@ nombre de documents qu'il supprimerait. Pour le contrôle complet :
    sur l'issue de suivi.
 2. Relancer `therion-update --all` : les documents sont remplacés, le dossier garde son uuid, et
    il n'y a pas de doublon.
-3. Un PDF de plus de 20 Mo est écarté et cité dans le rapport.
+3. Un PDF de plus de 25 Mo est écarté et cité dans le rapport.
 4. Casser un `thconfig` (une inclusion absente), commiter, lancer `therion-update` : le dossier
    garde ses anciens documents, le rapport porte l'extrait du journal, la commande sort avec le
    code 1 et le dernier commit publié (ligne `Last published commit:`) ne bouge pas.

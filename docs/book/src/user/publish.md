@@ -50,7 +50,7 @@ image. In the image of thkit, the default works.
 | `.xvi`, `.crc` | not deposited, not reported |
 | `therion.log` | deposited if it has a warning (see below), else not deposited |
 | `.html` | discarded: ngkarst refuses this format |
-| a file of more than 20 MB | discarded: a folder takes no more from a service account |
+| a file of more than 25 MB | discarded: a folder takes no more from a service account |
 | any other file (`.plt`, `.dxf`, `.csv`, `.txt`, `.zip`…) | deposited, type `autre` |
 
 thkit always sends a type. The types are the ones that the worker of ngkarst gives to the outputs

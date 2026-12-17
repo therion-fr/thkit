@@ -163,7 +163,7 @@ pub struct Client {
     retry_delays: Vec<Duration>,
 }
 
-/// Time for one deposit: a file of 20 MB does not go through in the time of a read.
+/// Time for one deposit: a file of 25 MB does not go through in the time of a read.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
 impl Client {

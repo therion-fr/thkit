@@ -10,7 +10,7 @@ use thkit_parser::paths::{normalize, relative_to};
 use thkit_visit::{Compiler, Corpus, Therion};
 
 /// Largest file that a folder of ngkarst takes from a service account.
-const MAX_SIZE: u64 = 20 * 1_048_576;
+const MAX_SIZE: u64 = 25 * 1_048_576;
 
 /// Options of the task.
 pub(crate) struct Options {
@@ -94,7 +94,7 @@ pub(crate) fn run(options: &Options) -> Result<String, String> {
                     .collect::<Vec<_>>();
                 let _ = write!(report, "ok    {shown}: {} files", done.outputs.len());
                 if !big.is_empty() {
-                    let _ = write!(report, ", over 20 MB: {}", big.join(", "));
+                    let _ = write!(report, ", over 25 MB: {}", big.join(", "));
                 }
                 report.push('\n');
             }

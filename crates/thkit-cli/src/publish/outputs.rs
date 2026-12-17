@@ -6,8 +6,8 @@ use thkit_visit::{MODEL, read_model_header};
 
 use super::Produced;
 
-/// Largest file that a service account deposits in a folder: 20 MiB (rule P-11).
-pub(crate) const MAX_SIZE: u64 = 20 * 1_048_576;
+/// Largest file that a service account deposits in a folder: 25 MiB (rule P-11).
+pub(crate) const MAX_SIZE: u64 = 25 * 1_048_576;
 
 /// A file to deposit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub(crate) struct Discard {
 
 /// Why a file is discarded before any call (rules P-10, P-10b and P-11).
 pub(crate) const HTML: &str = "HTML file, not sent: ngkarst refuses it";
-pub(crate) const TOO_LARGE: &str = "over 20 MB, not sent";
+pub(crate) const TOO_LARGE: &str = "over 25 MB, not sent";
 pub(crate) const TOO_MANY: &str = "too many outputs, not sent";
 
 /// A size for the report: in KB under 0.1 MB, else in MB.
@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(super::size_text(1), "1 KB");
         assert_eq!(super::size_text(50_000), "49 KB");
         assert_eq!(super::size_text(1_258_292), "1.2 MB");
-        assert_eq!(super::size_text(MAX_SIZE), "20.0 MB");
+        assert_eq!(super::size_text(MAX_SIZE), "25.0 MB");
     }
 
     #[test]
