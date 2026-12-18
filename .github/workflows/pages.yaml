@@ -1,0 +1,56 @@
+# Book of thkit on GitHub Pages: https://therion-fr.github.io/thkit/.
+#
+# Runs on the mirror therion-fr/thkit only. The work happens on the Gitea repository
+# https://archive.cds74.org/CDS74/thkit, which pushes main to the mirror at each commit (push
+# mirror, docs/book/en/src/developer/ci.md). Gitea Actions reads .gitea/workflows and never runs
+# this file. The versions of mdBook and mdbook-mermaid are those of .gitea/workflows/ci.yaml.
+name: Pages
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer push waits, the running one ends.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'therion-fr/thkit'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: mdBook and mdbook-mermaid
+        run: |
+          version() { sed -n "s/^  $1: \"\(.*\)\"$/\1/p" .gitea/workflows/ci.yaml; }
+          mdbook="$(version MDBOOK_VERSION)"
+          mermaid="$(version MDBOOK_MERMAID_VERSION)"
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/rust-lang/mdBook/releases/download/v$mdbook/mdbook-v$mdbook-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$HOME/.local/bin"
+          curl -fsSL "https://github.com/badboy/mdbook-mermaid/releases/download/v$mermaid/mdbook-mermaid-v$mermaid-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Book, both languages
+        run: |
+          tools/book-parity.py
+          tools/book-build.sh "$RUNNER_TEMP/site"
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

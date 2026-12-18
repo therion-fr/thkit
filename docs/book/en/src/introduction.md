@@ -23,4 +23,4 @@ The repository is at <https://archive.cds74.org/CDS74/thkit>, under the GNU Affe
 License v3.0 only.
 
 This book is in English and in French. The button `FR` of the menu bar opens the same page in
-French.
+French. The version of `main` is online at <https://therion-fr.github.io/thkit/>.

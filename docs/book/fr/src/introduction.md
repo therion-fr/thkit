@@ -23,4 +23,4 @@ Le dépôt est à l'adresse <https://archive.cds74.org/CDS74/thkit>, sous la lic
 General Public License v3.0 seulement.
 
 Ce livre existe en français et en anglais. Le bouton `EN` de la barre de menu ouvre la même page
-en anglais.
+en anglais. La version de `main` est en ligne à <https://therion-fr.github.io/thkit/>.

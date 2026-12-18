@@ -103,3 +103,23 @@ Therion.
 The repository reads the credentials of the registry in two Actions secrets, `REGISTRY_USER` and
 `REGISTRY_TOKEN`. The play `forge.yml` of CDS74/cds74-ansible sets them, with the registry
 account of ngkarst (`vault_ngkarst_registre_utilisateur`, `vault_ngkarst_registre_jeton`).
+
+## The book online
+
+The version of `main` of the book is online at <https://therion-fr.github.io/thkit/>, without an
+account.
+
+1. Gitea pushes the repository to the GitHub mirror `therion-fr/thkit` at each commit, and every
+   8 h (push mirror, settings of the repository). The mirror holds all the branches and the tags.
+2. On the mirror, `.github/workflows/pages.yaml` runs at each push on `main`. It installs mdBook
+   and mdbook-mermaid at the versions of `ci.yaml`, runs `tools/book-parity.py` and
+   `tools/book-build.sh`, then publishes the site on GitHub Pages.
+3. The foot of each page gives the commit of the build, with its link to the mirror.
+
+Gitea Actions reads `.gitea/workflows` and never runs `.github/workflows`. The mirror has no
+issues and no PRs: all the work happens on Gitea.
+
+The mirror logs in with a fine-grained GitHub token, limited to `therion-fr/thkit`: contents and
+workflows in write. The token stays in the settings of the mirror in Gitea, never in the
+repository. It expires on 2027-12-19. Before this date, create a new token and put it in the
+mirror: else the site stops following `main`.

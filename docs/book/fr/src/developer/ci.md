@@ -101,3 +101,22 @@ avec l'identifiant du registre, fait un `actions/checkout`, puis compile l'exemp
 Le dépôt lit l'identifiant du registre dans deux secrets d'Actions, `REGISTRY_USER` et
 `REGISTRY_TOKEN`. Le play `forge.yml` de CDS74/cds74-ansible les pose, avec le compte de registre
 de ngkarst (`vault_ngkarst_registre_utilisateur`, `vault_ngkarst_registre_jeton`).
+
+## Le livre en ligne
+
+La version de `main` du livre est en ligne à <https://therion-fr.github.io/thkit/>, sans compte.
+
+1. Gitea pousse le dépôt vers le miroir GitHub `therion-fr/thkit` à chaque commit, et toutes les
+   8 h (miroir push, réglages du dépôt). Le miroir porte toutes les branches et les étiquettes.
+2. Sur le miroir, `.github/workflows/pages.yaml` tourne à chaque push sur `main`. Il installe
+   mdBook et mdbook-mermaid aux versions de `ci.yaml`, lance `tools/book-parity.py` et
+   `tools/book-build.sh`, puis publie le site sur GitHub Pages.
+3. Le pied de chaque page donne le commit de la construction, avec son lien vers le miroir.
+
+Gitea Actions lit `.gitea/workflows` et ne lance jamais `.github/workflows`. Le miroir n'a ni
+issues ni PR : tout le travail se fait sur Gitea.
+
+Le miroir s'authentifie par un jeton GitHub à grain fin, limité à `therion-fr/thkit` : contenu et
+workflows en écriture. Le jeton reste dans les réglages du miroir de Gitea, jamais dans le dépôt.
+Il expire le 2027-12-19. Avant cette date, créer un nouveau jeton et le mettre dans le miroir :
+sinon, le site ne suit plus `main`.

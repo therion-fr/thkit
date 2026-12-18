@@ -15,7 +15,7 @@ CDS74/ngkarst.
 | B5 | #25 | Journal de `link-update` et `therion-update` : cibles, motifs, bilan, lien sans indice | #4 | fait |
 | C1 | #5 | Parseur Therion structurel, sans perte | #2 | fait |
 | C2 | #6 | Visiteurs de l'arbre Therion | #5 | fait |
-| D1 | #29 | Livre en français et en anglais, schémas, version de `main` sur GitHub Pages | — | en cours (lots 1 et 2 : deux langues, schémas) |
+| D1 | #29 | Livre en français et en anglais, schémas, version de `main` sur GitHub Pages | — | fait |
 
 ## Ordre
 
