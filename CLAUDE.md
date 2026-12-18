@@ -27,7 +27,7 @@ fichiers, même structure. Changer une page, c'est changer ses deux versions dan
 | `thkit-parser` | Parseur de projets Therion sans perte (`thconfig`, fichiers inclus), arbre syntaxique |
 | `thkit-visit` | Visiteurs de l'arbre : parcours, modifications, déplacement de fichier, renommage de `survey`, comparateur Therion |
 | `thkit-ngkarst` | Client de l'API REST de ngkarst : cavités, entrées, dossiers, erreurs typées, reprise bornée |
-| `thkit-forge` | Client de forge derrière un trait (implémentation Gitea), issue de suivi |
+| `thkit-forge` | Client de forge derrière des traits : issues, branches, pull requests (implémentation Gitea) ; issue de suivi |
 | `thkit-cli` | Binaire `thkit` (clap) : liens `thconfig`-cavité, compilation Therion, publication sur ngkarst, contrôle d'une PR |
 | `thkit-testkit` | Support de test non publié : chemins du dépôt, projets Therion des tests |
 | `xtask` | Tâches du dépôt (`cargo xtask`) : version de Therion, étiquette de version, tests d'intégration locaux |

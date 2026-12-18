@@ -1,13 +1,23 @@
 //! Forge of a survey repository: a client behind the [`Forge`] trait, and the tracking issue
 //! (rules S-25 to S-34 of `docs/specs/spec-outil-socle.md`).
 //!
-//! Only Gitea implements the trait ([`Gitea`]). GitHub will come with its own issue, without a
+//! The commands of thkit ask for [`Forge`] only. An editor of survey repositories asks for more:
+//! [`Branches`] and [`PullRequests`] (rules S-37 to S-44).
+//!
+//! Only Gitea implements the traits ([`Gitea`]). GitHub will come with its own issue, without a
 //! change to the commands.
 
+mod branch;
 mod gitea;
+mod pull;
 pub mod tracking;
 
+pub use branch::{Branch, BranchProtection, Branches};
 pub use gitea::Gitea;
+pub use pull::{
+    MergeMethod, MergeOptions, PullRequest, PullRequestFilter, PullRequestState, PullRequests,
+    Review, ReviewComment, ReviewState,
+};
 pub use tracking::Language;
 
 /// An issue of the forge.

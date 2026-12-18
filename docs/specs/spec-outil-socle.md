@@ -151,9 +151,46 @@ Les règles ci-dessous en reprennent le comportement ; une différence avec Ther
 
 - **S-25** Le client de forge est un trait : lire, chercher, créer et réécrire une issue ; lister,
   créer et réécrire les commentaires d'une PR ; lister les fichiers changés entre deux commits.
-  Seul Gitea le met en œuvre.
+  Seul Gitea le met en œuvre. Une liste se lit page par page, jusqu'à une page sans élément
+  nouveau.
 - **S-26** Les fichiers changés entre deux commits viennent de `GET …/compare/<base>...<tête>` :
   l'union des fichiers des commits, avec le dernier statut de chacun.
+
+### Branches et pull requests
+
+Les commandes de l'outil ne demandent que le trait de S-25. Un éditeur de dépôts de topographies
+(Underock, CDS74/underock#1) demande en plus les opérations de cette section (#35). Elles vivent
+dans deux traits séparés : le trait de S-25 et ses doublures de test ne changent pas.
+
+- **S-37** Le trait des branches sait : créer une branche depuis une branche, une étiquette ou un
+  commit ; lister les branches ; supprimer une branche ; lire le nom de la branche par défaut ;
+  lire la protection de la branche par défaut. Une branche donne son nom, son commit de tête et
+  si une règle de protection la couvre.
+- **S-38** Le nom d'une branche peut contenir `/`, des espaces et des lettres accentuées. Le
+  client l'encode dans le chemin de l'appel.
+- **S-39** La protection de la branche par défaut donne : le nom de la règle, le nombre
+  d'approbations exigées, les contrôles de statut exigés, et si le compte du jeton peut pousser
+  sur la branche et y fusionner une PR. Le client la lit sur la branche
+  (`GET …/branches/<nom>`) : cet appel ne demande que le droit de lire le dépôt. Sans règle, le
+  client rend « aucune protection ».
+- **S-40** Le trait des PR sait : créer une PR d'une branche vers une autre, avec un titre et une
+  description ; lire une PR ; lister les PR ouvertes, fermées, ou toutes ; fusionner une PR ;
+  lister les revues d'une PR ; lister les commentaires de code d'une revue. Les commentaires
+  généraux d'une PR se lisent par le trait de S-25.
+- **S-41** Une PR donne : son numéro, son titre, sa description, son adresse, son état, si elle
+  est un brouillon, sa branche et son commit de tête, sa branche cible, son auteur, si elle se
+  fusionne sans conflit, et son commit de fusion. L'état vaut « ouverte », « fusionnée » ou
+  « fermée ». Le commit de fusion n'existe que pour une PR fusionnée.
+- **S-42** La fusion reçoit : la méthode (commit de fusion, rebase, rebase puis commit de fusion,
+  squash), le commit de tête attendu, et l'ordre de supprimer la branche après la fusion. Quand
+  le commit de tête attendu est donné, la forge refuse la fusion si la tête a changé. Le client
+  rend le refus de la forge avec son statut HTTP. Il ne force jamais une fusion.
+- **S-43** Une revue donne : son identifiant, son auteur, son état, son texte, le commit relu, si
+  elle est périmée, si elle est écartée, et le nombre de ses commentaires de code. L'état vaut
+  « approuvée », « modifications demandées », « commentée », « en attente » ou « revue
+  demandée ». Un état que le client ne connaît pas se rend « inconnu », sans erreur.
+- **S-44** Un commentaire de code donne : son identifiant, son texte, son auteur, le chemin du
+  fichier, la ligne, et si son fil est résolu.
 
 ## Issue de suivi
 

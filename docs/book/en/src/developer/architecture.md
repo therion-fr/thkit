@@ -32,10 +32,16 @@ flowchart BT
 | `thkit-parser` | lossless parser of Therion projects, syntax tree |
 | `thkit-visit` | visitors of the tree: walks, edits, moves, renames, comparator |
 | `thkit-ngkarst` | client of the REST API of ngkarst |
-| `thkit-forge` | client of the forge behind a trait, tracking issue |
+| `thkit-forge` | client of the forge behind traits (issues, branches, pull requests), tracking issue |
 | `thkit-cli` | the binary `thkit` |
 | `thkit-testkit` | support of the tests, not published |
 | `xtask` | tasks of the repository, `cargo xtask` |
+
+`thkit-forge` has three traits. The commands of `thkit` receive `Forge`: issues, comments of a
+pull request, changed files. An editor of survey repositories also receives `Branches` and
+`PullRequests`: create, list and delete a branch, read the protection of the default branch,
+create, read, list and merge a pull request, read its reviews. `Gitea` implements the three
+traits. The rules S-37 to S-44 of `docs/specs/spec-outil-socle.md` set these operations.
 
 ## The commands
 

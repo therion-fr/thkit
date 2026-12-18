@@ -32,10 +32,17 @@ flowchart BT
 | `thkit-parser` | parseur sans perte des projets Therion, arbre syntaxique |
 | `thkit-visit` | visiteurs de l'arbre : parcours, modifications, déplacements, renommages, comparateur |
 | `thkit-ngkarst` | client de l'API REST de ngkarst |
-| `thkit-forge` | client de la forge derrière un trait, issue de suivi |
+| `thkit-forge` | client de la forge derrière des traits (issues, branches, pull requests), issue de suivi |
 | `thkit-cli` | le binaire `thkit` |
 | `thkit-testkit` | support des tests, non publié |
 | `xtask` | tâches du dépôt, `cargo xtask` |
+
+`thkit-forge` a trois traits. Les commandes de `thkit` reçoivent `Forge` : issues, commentaires
+d'une pull request, fichiers changés. Un éditeur de dépôts de topographies reçoit aussi `Branches`
+et `PullRequests` : créer, lister et supprimer une branche, lire la protection de la branche par
+défaut, créer, lire, lister et fusionner une pull request, lire ses revues. `Gitea` met en œuvre
+les trois traits. Les règles S-37 à S-44 de `docs/specs/spec-outil-socle.md` fixent ces
+opérations.
 
 ## Les commandes
 

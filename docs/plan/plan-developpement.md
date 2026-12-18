@@ -16,6 +16,7 @@ CDS74/ngkarst.
 | C1 | #5 | Parseur Therion structurel, sans perte | #2 | fait |
 | C2 | #6 | Visiteurs de l'arbre Therion | #5 | fait |
 | D1 | #29 | Livre en français et en anglais, schémas, version de `main` sur GitHub Pages | — | fait |
+| E1 | #35 | `thkit-forge` : branches et pull requests, pour Underock (CDS74/underock#1) | #2 | fait |
 
 ## Ordre
 
@@ -27,10 +28,12 @@ flowchart LR
     n728["ngkarst#728 comptes de service"] --> t3
     t2 --> t5["#5 parseur"] --> t6["#6 visiteurs"]
     t29["#29 livre bilingue"]
+    t2 --> t35["#35 branches et PR"]
 ```
 
 Le lot B (#2 à #4) livre l'outil de CI. Le lot C (#5, #6) remplace le lecteur minimal de #2 par le
 parseur complet, puis ajoute les visiteurs ; il ne change pas les résultats de l'outil. Les deux
-lots avancent en parallèle après #2.
+lots avancent en parallèle après #2. Le lot E étend les bibliothèques pour Underock, l'éditeur
+Therion en ligne du CDS74 : il ne change pas les commandes de l'outil.
 
 Chaque PR met à jour la colonne « État » de son ticket.

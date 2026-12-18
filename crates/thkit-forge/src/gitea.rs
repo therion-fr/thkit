@@ -8,6 +8,9 @@ use serde::de::DeserializeOwned;
 
 use crate::{ChangedFile, Comment, Error, Forge, Issue};
 
+mod branches;
+mod pulls;
+
 /// Delay of one call.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -62,6 +65,11 @@ impl From<GiteaIssue> for Issue {
 #[derive(Deserialize)]
 struct GiteaUser {
     login: String,
+}
+
+/// The login of a user that the forge may leave out.
+fn login(user: Option<GiteaUser>) -> Option<String> {
+    user.map(|user| user.login)
 }
 
 #[derive(Deserialize)]
@@ -153,16 +161,37 @@ impl Gitea {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<T, Error> {
+        let text = self.send(method, path, body)?;
+        serde_json::from_str(&text).map_err(|source| Error::Decode {
+            path: path.to_owned(),
+            source,
+        })
+    }
+
+    /// Sends one call and gives the text of the answer. An answer without a body gives an empty
+    /// text.
+    fn send(
+        &self,
+        method: &'static str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<String, Error> {
         let url = format!("{}{path}", self.api);
         let authorization = format!("token {}", self.token.0);
-        let result = match body {
-            None => self
+        let result = match (method, body) {
+            ("DELETE", _) => self
+                .agent
+                .delete(&url)
+                .header("Authorization", &authorization)
+                .header("Accept", "application/json")
+                .call(),
+            (_, None) => self
                 .agent
                 .get(&url)
                 .header("Authorization", &authorization)
                 .header("Accept", "application/json")
                 .call(),
-            Some(body) => {
+            (_, Some(body)) => {
                 let request = match method {
                     "POST" => self.agent.post(&url),
                     _ => self.agent.patch(&url),
@@ -189,10 +218,7 @@ impl Gitea {
                 message,
             });
         }
-        serde_json::from_str(&text).map_err(|source| Error::Decode {
-            path: path.to_owned(),
-            source,
-        })
+        Ok(text)
     }
 
     /// Closes an issue. Not part of [`Forge`]: the commands never close an issue; the trial of
@@ -234,6 +260,38 @@ impl Gitea {
             }),
             Err(error) => Err(error),
         }
+    }
+
+    /// All the items of a list, page after page. `query` is empty, or ends with `&`. `key`
+    /// gives what identifies an item.
+    ///
+    /// A page without a new item ends the list: an empty page, or the same page again from an
+    /// instance that ignores `page`. A short page does not end it: the instance may cap `limit`
+    /// below `PAGE_SIZE` (`MAX_RESPONSE_ITEMS`).
+    fn pages<T: DeserializeOwned, K: PartialEq>(
+        &self,
+        path: &str,
+        query: &str,
+        key: impl Fn(&T) -> K,
+    ) -> Result<Vec<T>, Error> {
+        let mut all: Vec<T> = Vec::new();
+        for page in 1_u32.. {
+            let items: Vec<T> = self.call(
+                "GET",
+                &format!("{path}?{query}limit={PAGE_SIZE}&page={page}"),
+                None,
+            )?;
+            let before = all.len();
+            for item in items {
+                if !all.iter().any(|known| key(known) == key(&item)) {
+                    all.push(item);
+                }
+            }
+            if all.len() == before {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     fn repo_path(&self, rest: &str) -> String {
@@ -298,25 +356,12 @@ impl Forge for Gitea {
     }
 
     fn pr_comments(&self, number: u64) -> Result<Vec<Comment>, Error> {
-        let mut all: Vec<Comment> = Vec::new();
-        for page in 1_u32.. {
-            let path = self.repo_path(&format!(
-                "/issues/{number}/comments?limit={PAGE_SIZE}&page={page}"
-            ));
-            let comments: Vec<GiteaComment> = self.call("GET", &path, None)?;
-            let before = all.len();
-            for comment in comments.into_iter().map(Comment::from) {
-                // An instance that ignores `page` gives the same list again: nothing new ends
-                // the loop.
-                if !all.iter().any(|known| known.id == comment.id) {
-                    all.push(comment);
-                }
-            }
-            if all.len() == before {
-                break;
-            }
-        }
-        Ok(all)
+        let comments: Vec<GiteaComment> = self.pages(
+            &self.repo_path(&format!("/issues/{number}/comments")),
+            "",
+            |comment: &GiteaComment| comment.id,
+        )?;
+        Ok(comments.into_iter().map(Comment::from).collect())
     }
 
     fn create_pr_comment(&self, number: u64, body: &str) -> Result<Comment, Error> {
@@ -382,7 +427,7 @@ mod tests {
     use crate::{Error, Forge};
     use thkit_testkit::http::{MockServer, Reply};
 
-    const TOKEN: &str = "0123456789abcdef0123456789abcdef01234567";
+    pub(super) const TOKEN: &str = "0123456789abcdef0123456789abcdef01234567";
 
     fn issue_json(number: u64, body: &str) -> String {
         serde_json::json!({
@@ -394,7 +439,7 @@ mod tests {
         .to_string()
     }
 
-    fn gitea(server: &MockServer) -> Gitea {
+    pub(super) fn gitea(server: &MockServer) -> Gitea {
         Gitea::new(&format!("{}/", server.url()), "o/r", TOKEN)
     }
 
