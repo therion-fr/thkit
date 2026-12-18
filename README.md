@@ -21,4 +21,5 @@ just image   # build and check the Docker image
 
 ## Auteur
 
-Tristan Carel <tristan@magicsaleve.fr> est l'unique auteur de thkit.
+Tristan Carel <tristan@magicsaleve.fr> est l'unique auteur de thkit. Il détient le droit d'auteur :
+Copyright (C) 2026 Tristan Carel.

@@ -19,6 +19,9 @@ contient le binaire `therion`, que l'outil appelle en sous-processus.
    fichier `LICENSE` est le texte publié par la FSF (<https://www.gnu.org/licenses/agpl-3.0.txt>).
    Le champ `license` de `[workspace.package]` porte l'identifiant SPDX.
 2. Le dépôt, le binaire et le préfixe des crates s'appellent **`thkit`** (« Therion kit »).
+3. **Tristan Carel** est l'unique auteur de thkit et le titulaire du droit d'auteur :
+   `Copyright (C) 2026 Tristan Carel`. Le champ `authors` de `[workspace.package]` et le
+   `README.md` le disent.
 
 ## Conséquences
 
