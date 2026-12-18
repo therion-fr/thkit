@@ -94,6 +94,25 @@ pub enum CompareError {
     /// georeferenced (no `cs`, no `fix`), so there is no position to export.
     #[error("the project is not georeferenced: Therion cannot export a position")]
     NotGeoreferenced,
+    /// A file that the compilation reads is a Git LFS pointer, and `git lfs` cannot give the
+    /// file (rule P-34).
+    #[error(
+        "{file} is a Git LFS pointer, not the file itself: {reason}. Install git-lfs, then run \
+         `git lfs pull` in the repository"
+    )]
+    Lfs {
+        /// The file, relative to the root of the repository.
+        file: String,
+        /// Why `git lfs` cannot give the file.
+        reason: String,
+    },
+    /// A configuration or data file of Therion is a Git LFS pointer: its inclusions cannot be
+    /// read (rule P-35).
+    #[error(
+        "{0} is a Git LFS pointer, not the file itself: a Therion file must stay in Git. Take it \
+         out of Git LFS (`git lfs untrack`), or run `git lfs pull` in the repository"
+    )]
+    LfsSource(String),
     /// Therion fails.
     #[error("Therion fails on the {side} copy:\n{log}")]
     Therion {
@@ -210,6 +229,7 @@ pub fn compare(
         }
         copy_tree(&corpus.root, side, (&corpus.root, side), work)?;
     }
+    crate::lfs::resolve(corpus, thconfig, &[&before, &after])?;
     plan.write_under(&after)
         .map_err(io(format!("write the batch in {}", after.display())))?;
     // Therion does not create the folders of its outputs: all of them are under the root.

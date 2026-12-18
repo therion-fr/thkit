@@ -8,6 +8,7 @@ a besoin :
 | `therion` | 6.4.1, compilé depuis les sources de l'étiquette `v6.4.1` |
 | MetaPost et pdfTeX | ceux de Debian 13 (trixie), pour les cartes PDF |
 | `git` | celui de Debian 13 |
+| `git-lfs` | celui de Debian 13, pour les images que le dépôt garde dans Git LFS |
 | `node` | 24, pour exécuter les actions JavaScript comme `actions/checkout` |
 | `thkit` | la version de l'étiquette de l'image |
 

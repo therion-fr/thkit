@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Checks a thkit image: Therion of the Dockerfile, thkit, Node.js and git answer, and Therion
-# compiles a public sample of its own sources (samples/basics, the "rabbit" cave) into PDF maps.
+# Checks a thkit image: Therion of the Dockerfile, thkit, Node.js, git and git-lfs answer, and
+# Therion compiles a public sample of its own sources (samples/basics, the "rabbit" cave) into PDF
+# maps.
 # Usage: tools/image-check.sh <image>      (just image runs it on thkit:local)
 #
 # No bind mount: in CI the job runs in a container that drives the Docker daemon of the host, where
@@ -20,6 +21,7 @@ grep -q "^therion $version " <<<"$therion_version"
 docker run --rm "$image" thkit --version
 docker run --rm "$image" node --version
 docker run --rm "$image" git --version
+docker run --rm "$image" git lfs version
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -36,4 +38,4 @@ tar -C "$work/basics" -cf - . | docker run --rm -i "$image" sh -euc '
         head -c 5 "$map" | grep -q "%PDF-"
     done
     ls -l *.pdf'
-echo "image $image: Therion $version, thkit, Node.js and git; sample compiled into PDF"
+echo "image $image: Therion $version, thkit, Node.js, git and git-lfs; sample compiled into PDF"

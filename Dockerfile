@@ -1,5 +1,5 @@
-# Image archive.cds74.org/cds74/thkit: Therion 6.4.1, MetaPost and pdfTeX, Node.js, git and the
-# thkit binary, for the CI of a cave survey repository (`container:` of a Gitea Actions job).
+# Image archive.cds74.org/cds74/thkit: Therion 6.4.1, MetaPost and pdfTeX, Node.js, git, git-lfs
+# and the thkit binary, for the CI of a cave survey repository (`container:` of a Gitea Actions job).
 #   docker build -t thkit:local .        # or: just image
 # Published by .gitea/workflows/image.yaml; checked by tools/image-check.sh.
 #
@@ -49,17 +49,18 @@ FROM ${NODE} AS node
 
 FROM ${DEBIAN}
 ARG THERION_VERSION=6.4.1
-# MetaPost and pdfTeX for the PDF maps; shared libraries of therion; git for the jobs.
+# MetaPost and pdfTeX for the PDF maps; shared libraries of therion; git for the jobs; git-lfs
+# for the images that a survey repository keeps in Git LFS (thkit gets those that Therion reads).
 RUN apt-get update \
   && apt-get install -y --no-install-recommends texlive-metapost texlive-binaries \
-    libproj25 libmagick++-7.q16-5 libfmt10 git ca-certificates \
+    libproj25 libmagick++-7.q16-5 libfmt10 git git-lfs ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=therion /usr/local/bin/therion /usr/local/bin/therion
 COPY --from=therion /usr/local/etc/therion.ini /usr/local/etc/therion.ini
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=thkit /usr/local/bin/thkit /usr/local/bin/thkit
 RUN cd /tmp && therion --version | tee /dev/stderr | grep -q "^therion ${THERION_VERSION}" && rm -f /tmp/therion.log \
-  && node --version && git --version && thkit --version
+  && node --version && git --version && git lfs version && thkit --version
 LABEL org.opencontainers.image.source="https://archive.cds74.org/CDS74/thkit" \
   org.opencontainers.image.licenses="AGPL-3.0-only" \
-  org.opencontainers.image.description="Therion ${THERION_VERSION}, MetaPost, pdfTeX, Node.js, git and thkit"
+  org.opencontainers.image.description="Therion ${THERION_VERSION}, MetaPost, pdfTeX, Node.js, git, git-lfs and thkit"

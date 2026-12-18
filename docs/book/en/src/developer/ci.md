@@ -49,14 +49,14 @@ The `Dockerfile` builds the image in four stages:
 | `therion` | Therion 6.4.1 built from the archive of the tag `v6.4.1`, SHA-256 checksum verified |
 | `thkit` | the binary `thkit`, built by the Rust image of the version of `rust-toolchain.toml` |
 | `node` | the binary `node` of the image `node:24-trixie-slim` |
-| final | Debian 13, MetaPost, pdfTeX, libraries of Therion, `git`, then the three binaries |
+| final | Debian 13, MetaPost, pdfTeX, libraries of Therion, `git`, `git-lfs`, then the three binaries |
 
 ```mermaid
 flowchart LR
     debian["debian:trixie-slim"] --> therion["therion<br>Therion 6.4.1 from the tag v6.4.1"]
     rust["rust, version of rust-toolchain.toml"] --> thkit["thkit<br>cargo build --release"]
     node["node:24-trixie-slim"] --> nodejs["node"]
-    debian --> final["final image<br>MetaPost, pdfTeX, git"]
+    debian --> final["final image<br>MetaPost, pdfTeX, git, git-lfs"]
     therion -- "therion" --> final
     thkit -- "thkit" --> final
     nodejs -- "node" --> final
@@ -67,9 +67,9 @@ The recipe of Therion is the one of the image `ngkarst-therion` of CDS74/ngkarst
 one of the parser, `thkit_parser::THERION_VERSION`: the test of `cargo xtask therion-version`
 checks it. The base images are pinned by their digest.
 
-`tools/image-check.sh <image>` checks an image: `therion`, `thkit`, `node` and `git` answer, and
-Therion compiles the sample `samples/basics` of its sources into two PDF maps. `just image` builds
-the image `thkit:local` and runs this check.
+`tools/image-check.sh <image>` checks an image: `therion`, `thkit`, `node`, `git` and `git lfs`
+answer, and Therion compiles the sample `samples/basics` of its sources into two PDF maps.
+`just image` builds the image `thkit:local` and runs this check.
 
 The argument `THKIT_REVISION` of the `Dockerfile` receives the commit of thkit. `image.yaml` and
 `just image` give it. The commands `link-init`, `link-update` and `therion-update` print its first

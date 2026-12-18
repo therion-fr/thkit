@@ -17,6 +17,7 @@ CDS74/ngkarst.
 | C2 | #6 | Visiteurs de l'arbre Therion | #5 | fait |
 | D1 | #29 | Livre en français et en anglais, schémas, version de `main` sur GitHub Pages | — | fait |
 | E1 | #35 | `thkit-forge` : branches et pull requests, pour Underock (CDS74/underock#1) | #2 | fait |
+| E2 | #36 | Git LFS : `git-lfs` dans l'image, images lues par Therion téléchargées avant la compilation, pointeur non résolu signalé | #4 | fait (essai sur la forge à faire, CDS74/ansible#81) |
 
 ## Ordre
 
@@ -29,6 +30,7 @@ flowchart LR
     t2 --> t5["#5 parseur"] --> t6["#6 visiteurs"]
     t29["#29 livre bilingue"]
     t2 --> t35["#35 branches et PR"]
+    t4 --> t36["#36 Git LFS"]
 ```
 
 Le lot B (#2 à #4) livre l'outil de CI. Le lot C (#5, #6) remplace le lecteur minimal de #2 par le

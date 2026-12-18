@@ -64,6 +64,30 @@ Vocabulaire :
   `! …` de la première erreur ; sans erreur de ce genre, c'est la première ligne qui porte `error`,
   sinon la dernière ligne du journal.
 
+### Fichiers dans Git LFS
+
+Un dépôt peut garder ses images lourdes dans Git LFS (Large File Storage). Un clone sans LFS
+porte un **pointeur** à la place de chaque image : un texte de quelques lignes. Ces règles valent
+pour toute copie de compilation : celle de P-04, celle de l'export des entrées (L-08) et celles du
+comparateur (V-21). Ticket #36.
+
+- **P-32** Un pointeur est un fichier de moins de 1 024 octets, dont la première ligne est
+  `version https://git-lfs.github.com/spec/v1` et dont une ligne commence par `oid sha256:`.
+- **P-33** Avant la compilation, l'outil cherche les pointeurs parmi les fichiers que le projet
+  lit : les fichiers de `import`, et les images de `map-image`, de `bitmap` et de `-sketch`. Il
+  remplace chaque pointeur par son fichier, dans la copie seulement, avec `git lfs smudge` lancé
+  dans le dépôt. `git lfs` lit l'objet dans `.git`, ou le télécharge depuis la forge. L'outil ne
+  télécharge donc que les fichiers que la compilation demande. L'image de fond d'un `.th2` (ligne
+  `##XTHERION##`) n'en fait pas partie : Therion ne la lit pas. Les fichiers suivis par Git du
+  dépôt ne changent pas.
+- **P-34** Si `git lfs` manque ou échoue, la compilation du projet échoue avant Therion. Le
+  message nomme le fichier, dit qu'il est un pointeur Git LFS, donne la cause que `git lfs` écrit,
+  et dit quoi faire : installer `git-lfs`, puis lancer `git lfs pull`. `git lfs` ne reçoit ni
+  `NGKARST_TOKEN` ni `GITEA_TOKEN` (P-27), et n'attend jamais un mot de passe au clavier.
+- **P-35** Un `thconfig` ou un fichier de données Therion qui est un pointeur est une erreur du
+  projet : l'outil n'a pas pu lire ses inclusions. Le message nomme le fichier et dit de le
+  sortir de Git LFS.
+
 ## Dépôt des sorties
 
 - **P-10** Le tableau ci-dessous dit ce que l'outil fait d'une sortie selon son extension. L'outil

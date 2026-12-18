@@ -46,6 +46,7 @@ pub mod edit;
 pub mod entrances;
 pub mod failure;
 pub mod inventory;
+pub mod lfs;
 pub mod model;
 pub mod relocate;
 pub mod rename;

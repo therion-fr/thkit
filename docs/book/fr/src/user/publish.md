@@ -265,3 +265,29 @@ jobs:
 ```
 
 `check-pr` lit seulement l'issue de suivi et la forge : il n'a pas besoin de `NGKARST_TOKEN`.
+
+### Les images dans Git LFS
+
+Un dépôt peut garder ses images lourdes dans Git LFS (Large File Storage). `actions/checkout` ne
+télécharge pas ces images : chacune reste un pointeur, un texte de quelques lignes. Les workflows
+ci-dessus ne changent pas.
+
+Therion lit des images pendant la compilation : `map-image`, `bitmap` et `-sketch`. Avant chaque
+compilation, thkit télécharge celles que le projet lit, avec le `git lfs` de l'image. Il les écrit
+dans sa copie de compilation seulement. Il ne télécharge pas l'image de fond d'un `.th2` :
+Therion ne la lit pas.
+
+`git lfs` emploie l'identifiant que `actions/checkout` garde dans le dépôt. Ne pas poser
+`persist-credentials: false` dans ces workflows.
+
+Si thkit ne peut pas obtenir une image, la compilation du projet échoue avec ce message :
+
+```text
+zone-5/img/photo.jpg is a Git LFS pointer, not the file itself: `git lfs smudge` failed: … Install git-lfs, then run `git lfs pull` in the repository
+```
+
+Lire la cause dans le message. Si la forge refuse l'identifiant du job, ajouter `lfs: true` à
+`actions/checkout` : le job télécharge alors toutes les images du dépôt.
+
+Garder les `thconfig`, les `.th` et les `.th2` dans Git. thkit refuse un fichier Therion qui est
+un pointeur.

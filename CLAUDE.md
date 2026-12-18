@@ -37,8 +37,8 @@ Conventions : erreurs typées `thiserror` dans les bibliothèques ; dépendances
 `#[allow]` local est justifié.
 
 L'image Docker `archive.cds74.org/cds74/thkit` (`Dockerfile` à la racine) porte Therion 6.4.1,
-MetaPost, pdfTeX, Node.js, `git` et le binaire `thkit`. La version de Therion est celle de
-`thkit_parser::THERION_VERSION` : `cargo xtask therion-version` le vérifie.
+MetaPost, pdfTeX, Node.js, `git`, `git-lfs` et le binaire `thkit`. La version de Therion est celle
+de `thkit_parser::THERION_VERSION` : `cargo xtask therion-version` le vérifie.
 
 ## Mise en forme du Markdown
 

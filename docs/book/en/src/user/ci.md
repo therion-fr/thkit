@@ -7,6 +7,7 @@ The image `archive.cds74.org/cds74/thkit` holds what the CI of a Therion survey 
 | `therion` | 6.4.1, built from the sources of the tag `v6.4.1` |
 | MetaPost and pdfTeX | those of Debian 13 (trixie), for the PDF maps |
 | `git` | that of Debian 13 |
+| `git-lfs` | that of Debian 13, for the images that the repository keeps in Git LFS |
 | `node` | 24, to run JavaScript actions such as `actions/checkout` |
 | `thkit` | the version of the image tag |
 
