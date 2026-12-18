@@ -14,6 +14,7 @@
 
 - [Flux de travail](developer/workflow.md)
 - [Qualité](developer/quality.md)
+- [Architecture](developer/architecture.md)
 - [Intégration continue et image Docker](developer/ci.md)
 - [Le parseur Therion](developer/parser.md)
 - [Les visiteurs de l'arbre](developer/visitors.md)

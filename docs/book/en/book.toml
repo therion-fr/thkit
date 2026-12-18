@@ -11,10 +11,15 @@ src = "src"
 build-dir = "../../../target/book/en"
 create-missing = false
 
+# Turns the ```mermaid blocks into diagrams (tools/book-build.sh, `just tools`).
+[preprocessor.mermaid]
+command = "mdbook-mermaid"
+
 [output.html]
 default-theme = "light"
 preferred-dark-theme = "navy"
 git-repository-url = "https://archive.cds74.org/CDS74/thkit"
-# Shared by both languages: written to target/book/theme.
-additional-js = ["../theme/lang.js"]
+# Shared by both languages: written to target/book/theme. Mermaid (mermaid.min.js, version
+# 11.6.0, and mermaid-init.js) comes from `mdbook-mermaid install` of mdbook-mermaid 0.17.1.
+additional-js = ["../theme/mermaid.min.js", "../theme/mermaid-init.js", "../theme/lang.js"]
 additional-css = ["../theme/lang.css"]

@@ -14,6 +14,7 @@
 
 - [Workflow](developer/workflow.md)
 - [Quality](developer/quality.md)
+- [Architecture](developer/architecture.md)
 - [Continuous integration and Docker image](developer/ci.md)
 - [The Therion parser](developer/parser.md)
 - [The visitors of the tree](developer/visitors.md)

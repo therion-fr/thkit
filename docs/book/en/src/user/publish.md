@@ -162,6 +162,20 @@ safe: a project that `link-update` has not settled yet fails (`renamed project w
 for a renamed `thconfig`, `no folder for this project` for a new link), the commit published does
 not move, and the next pass publishes it.
 
+```mermaid
+flowchart TB
+    pr["Pull request"] -- "workflow Check" --> check["thkit check-pr"]
+    check --> comment["Comment of the pull request"]
+    push["Push on the default branch"] -- "workflow Publish" --> update["thkit link-update"]
+    update --> publish["thkit therion-update"]
+    publish --> folders["Folders of the cavities on ngkarst"]
+    weekly["Every Monday"] -- "workflow Links" --> init["thkit link-init<br>thkit link-update --all"]
+    init --> issue["Tracking issue<br>links and proposals"]
+    update --> issue
+    human["Human"] -- "edits the links" --> issue
+    issue --> publish
+```
+
 ```yaml
 name: Publish
 on:

@@ -96,7 +96,7 @@ version. Les commandes courantes passent par [`just`](https://just.systems)
 (`cargo install --locked just`) :
 
 ```sh
-just tools   # installe cargo-deny, cargo-machete, typos, nextest, llvm-cov, mdbook, git-cliff
+just tools   # installe les outils : cargo-deny, typos, nextest, mdbook, mdbook-mermaid…
 just hooks   # active le hook pre-commit versionné (.githooks/pre-commit)
 just check   # tout ce que vérifie la CI : format, clippy, hygiène, Markdown, docs, tests
 just         # liste des autres recettes (fmt, test, cov, book, image…)

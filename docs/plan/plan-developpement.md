@@ -15,15 +15,18 @@ CDS74/ngkarst.
 | B5 | #25 | Journal de `link-update` et `therion-update` : cibles, motifs, bilan, lien sans indice | #4 | fait |
 | C1 | #5 | Parseur Therion structurel, sans perte | #2 | fait |
 | C2 | #6 | Visiteurs de l'arbre Therion | #5 | fait |
-| D1 | #29 | Livre en français et en anglais, schémas, version de `main` sur GitHub Pages | — | en cours (lot 1 : deux langues) |
+| D1 | #29 | Livre en français et en anglais, schémas, version de `main` sur GitHub Pages | — | en cours (lots 1 et 2 : deux langues, schémas) |
 
 ## Ordre
 
-```
-#1 ──► #2 ──┬──► #3 ──► #4
-            │     ▲
-            │     └── ngkarst#727 (dossiers), ngkarst#728 (comptes de service)
-            └──► #5 ──► #6
+```mermaid
+flowchart LR
+    t1["#1 amorçage"] --> t2["#2 socle"]
+    t2 --> t3["#3 liens"] --> t4["#4 publication"] --> t25["#25 journal"]
+    n727["ngkarst#727 dossiers"] --> t3
+    n728["ngkarst#728 comptes de service"] --> t3
+    t2 --> t5["#5 parseur"] --> t6["#6 visiteurs"]
+    t29["#29 livre bilingue"]
 ```
 
 Le lot B (#2 à #4) livre l'outil de CI. Le lot C (#5, #6) remplace le lecteur minimal de #2 par le

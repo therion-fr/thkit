@@ -6,7 +6,7 @@
 commands go through [`just`](https://just.systems) (`cargo install --locked just`):
 
 ```sh
-just tools   # installs cargo-deny, cargo-machete, typos, nextest, llvm-cov, mdbook, git-cliff
+just tools   # installs the tools: cargo-deny, typos, nextest, mdbook, mdbook-mermaid…
 just hooks   # enables the versioned pre-commit hook (.githooks/pre-commit)
 just check   # all that the CI checks: format, clippy, hygiene, Markdown, docs, tests
 just         # list of the other recipes (fmt, test, cov, book, image…)

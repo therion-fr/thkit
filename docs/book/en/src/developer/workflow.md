@@ -1,5 +1,29 @@
 # Workflow
 
+```mermaid
+sequenceDiagram
+    actor dev as Developer
+    participant gitea as Gitea
+    participant ci as CI
+    participant claude as claude
+    dev->>gitea: issue, then branch tristan/type/name
+    dev->>gitea: pull request, Closes the issue
+    dev->>gitea: ask claude for a review
+    par
+        gitea->>ci: ci.yaml: lint, hygiene, test
+        gitea->>ci: image.yaml: build and check
+    and
+        gitea->>claude: claude-review.yaml
+        claude->>gitea: findings, then approval or changes
+    end
+    loop each finding
+        dev->>gitea: fix and push, or refuse in the thread
+        dev->>gitea: ask claude for a review again
+    end
+    dev->>gitea: squash merge: green CI, approval on the head commit
+    gitea->>ci: push on main: CI, image main
+```
+
 ## Workflow
 
 1. Each change starts from an **issue** of the forge `archive.cds74.org` (Gitea).

@@ -20,6 +20,20 @@ The engine knows neither Therion nor the network. It receives three traits: `For
 the comments), `Store` (ngkarst) and `Build` (the compilation). The tests of `engine` and of
 `check` replace them with in-memory doubles, defined in `publish/testing.rs`.
 
+```mermaid
+flowchart LR
+    engine["publish::engine<br>publish::check"]
+    engine --> forgeTrait["trait Forge"]
+    engine --> store["trait Store"]
+    engine --> build["trait Build"]
+    forgeTrait --> gitea["thkit_forge::Gitea"]
+    store --> client["thkit_ngkarst::Client"]
+    build --> therion["TherionBuild<br>thkit-visit::compile"]
+    forgeTrait -. "tests" .-> doubles["publish/testing.rs<br>doubles in memory"]
+    store -. "tests" .-> doubles
+    build -. "tests" .-> doubles
+```
+
 ## Points to keep
 
 - The column `Last run` of the tracking issue belongs to `link-update` (rule L-23):

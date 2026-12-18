@@ -67,9 +67,12 @@ image tag="thkit:local":
     docker build --build-arg THKIT_REVISION="$(git rev-parse HEAD)" -t {{tag}} .
     tools/image-check.sh {{tag}}
 
-# Install the development tools used by the recipes.
+# Install the development tools used by the recipes. mdbook-mermaid takes the version of the CI
+# (MDBOOK_MERMAID_VERSION of ci.yaml): the vendored mermaid.min.js and mermaid-init.js of
+# docs/book/theme come from this version.
 tools:
     cargo install --locked cargo-deny cargo-machete typos-cli cargo-nextest cargo-llvm-cov mdbook git-cliff
+    cargo install --locked "mdbook-mermaid@$(sed -n 's/^  MDBOOK_MERMAID_VERSION: "\(.*\)"$/\1/p' .gitea/workflows/ci.yaml)"
 
 # Enable the versioned pre-commit hook (.githooks/).
 hooks:

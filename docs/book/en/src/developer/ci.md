@@ -51,6 +51,17 @@ The `Dockerfile` builds the image in four stages:
 | `node` | the binary `node` of the image `node:24-trixie-slim` |
 | final | Debian 13, MetaPost, pdfTeX, libraries of Therion, `git`, then the three binaries |
 
+```mermaid
+flowchart LR
+    debian["debian:trixie-slim"] --> therion["therion<br>Therion 6.4.1 from the tag v6.4.1"]
+    rust["rust, version of rust-toolchain.toml"] --> thkit["thkit<br>cargo build --release"]
+    node["node:24-trixie-slim"] --> nodejs["node"]
+    debian --> final["final image<br>MetaPost, pdfTeX, git"]
+    therion -- "therion" --> final
+    thkit -- "thkit" --> final
+    nodejs -- "node" --> final
+```
+
 The recipe of Therion is the one of the image `ngkarst-therion` of CDS74/ngkarst
 (`apps/therion/Dockerfile`). The version of Therion of the argument `THERION_VERSION` must be the
 one of the parser, `thkit_parser::THERION_VERSION`: the test of `cargo xtask therion-version`

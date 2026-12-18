@@ -27,6 +27,8 @@ env:
   NEXTEST_VERSION: "0.9.152"
   # renovate: datasource=crate depName=mdbook
   MDBOOK_VERSION: "0.5.4"
+  # renovate: datasource=crate depName=mdbook-mermaid
+  MDBOOK_MERMAID_VERSION: "0.17.1"
 
 # On a pull request, a new push makes the run before it useless: it is cancelled to free the
 # runner. On main, each run has its own group: none is cancelled.
@@ -58,7 +60,7 @@ jobs:
           key: target-lint-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Rust and tools
         env:
-          TOOLS: mdbook@${{ env.MDBOOK_VERSION }}
+          TOOLS: mdbook@${{ env.MDBOOK_VERSION }} mdbook-mermaid@${{ env.MDBOOK_MERMAID_VERSION }}
         run: .gitea/install-rust.sh
       - name: Formatting
         run: cargo fmt --all --check

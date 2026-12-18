@@ -166,6 +166,20 @@ encore réglé échoue (`renamed project without a link` pour un `thconfig` reno
 `no folder for this project` pour un nouveau lien), le commit publié ne bouge pas, et le passage
 suivant le publie.
 
+```mermaid
+flowchart TB
+    pr["Pull request"] -- "workflow Check" --> check["thkit check-pr"]
+    check --> comment["Commentaire de la pull request"]
+    push["Push sur la branche par défaut"] -- "workflow Publish" --> update["thkit link-update"]
+    update --> publish["thkit therion-update"]
+    publish --> folders["Dossiers des cavités sur ngkarst"]
+    weekly["Chaque lundi"] -- "workflow Links" --> init["thkit link-init<br>thkit link-update --all"]
+    init --> issue["Issue de suivi<br>liens et propositions"]
+    update --> issue
+    human["Humain"] -- "corrige les liens" --> issue
+    issue --> publish
+```
+
 ```yaml
 name: Publish
 on:

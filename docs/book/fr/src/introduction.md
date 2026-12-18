@@ -9,6 +9,16 @@ thkit est une boîte à outils Therion pour les dépôts de topographies. Elle a
 - une image Docker, `archive.cds74.org/cds74/thkit`, avec Therion 6.4.1, MetaPost, pdfTeX,
   Node.js, git et `thkit`, dans laquelle tourne le job de la CI.
 
+```mermaid
+flowchart TB
+    dev["Topographe"] -- "git push, pull request" --> repo["Dépôt de topographies<br>sur la forge"]
+    repo -- "workflow" --> job["Job de CI dans l'image<br>Therion + thkit"]
+    job -- "lit et écrit<br>l'issue de suivi" --> repo
+    job -- "dépose les sorties<br>API REST" --> ngkarst["ngkarst<br>cavités, dossiers"]
+    thkit["Dépôt de thkit"] -- "image.yaml" --> registry["Registre<br>archive.cds74.org/cds74/thkit"]
+    registry -- "image du job" --> job
+```
+
 Le dépôt est à l'adresse <https://archive.cds74.org/CDS74/thkit>, sous la licence GNU Affero
 General Public License v3.0 seulement.
 

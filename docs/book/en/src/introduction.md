@@ -9,6 +9,16 @@ thkit is a Therion toolkit for cave survey repositories. It has three parts:
 - a Docker image, `archive.cds74.org/cds74/thkit`, with Therion 6.4.1, MetaPost, pdfTeX, Node.js,
   git and `thkit`, in which the CI job runs.
 
+```mermaid
+flowchart TB
+    dev["Surveyor"] -- "git push, pull request" --> repo["Survey repository<br>on the forge"]
+    repo -- "workflow" --> job["CI job in the image<br>Therion + thkit"]
+    job -- "reads and writes<br>the tracking issue" --> repo
+    job -- "deposits the outputs<br>REST API" --> ngkarst["ngkarst<br>cavities, folders"]
+    thkit["Repository of thkit"] -- "image.yaml" --> registry["Registry<br>archive.cds74.org/cds74/thkit"]
+    registry -- "image of the job" --> job
+```
+
 The repository is at <https://archive.cds74.org/CDS74/thkit>, under the GNU Affero General Public
 License v3.0 only.
 

@@ -7,6 +7,8 @@ extend-exclude = [
     "Cargo.lock",
     "*.md",
     ".gitea/ISSUE_TEMPLATE/**",
+    # Mermaid, vendored for the diagrams of the book (mdbook-mermaid 0.17.1).
+    "docs/book/theme/mermaid*.js",
 ]
 
 [default.extend-words]

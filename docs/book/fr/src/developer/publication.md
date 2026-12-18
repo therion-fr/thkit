@@ -20,6 +20,20 @@ Le moteur ne connaît ni Therion ni le réseau. Il reçoit trois traits : `Forge
 commentaires), `Store` (ngkarst) et `Build` (la compilation). Les tests de `engine` et de `check`
 les remplacent par des doublures en mémoire, définies dans `publish/testing.rs`.
 
+```mermaid
+flowchart LR
+    engine["publish::engine<br>publish::check"]
+    engine --> forgeTrait["trait Forge"]
+    engine --> store["trait Store"]
+    engine --> build["trait Build"]
+    forgeTrait --> gitea["thkit_forge::Gitea"]
+    store --> client["thkit_ngkarst::Client"]
+    build --> therion["TherionBuild<br>thkit-visit::compile"]
+    forgeTrait -. "tests" .-> doubles["publish/testing.rs<br>doublures en mémoire"]
+    store -. "tests" .-> doubles
+    build -. "tests" .-> doubles
+```
+
 ## Points à garder
 
 - La colonne « Last run » de l'issue de suivi appartient à `link-update` (règle L-23) :
