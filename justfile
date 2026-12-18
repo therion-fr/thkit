@@ -48,15 +48,18 @@ cov *args:
     cargo llvm-cov clean --workspace
     cargo llvm-cov nextest --workspace --all-features --no-tests=pass --html {{args}}
 
-# Build the mdBook and the rustdoc (no warnings allowed).
+# Build the book in both languages into target/book, check their parity, build the rustdoc (no
+# warnings allowed).
 docs:
-    mdbook build docs/book 2>&1 | tee mdbook.log
-    ! grep -E 'WARN|ERROR' mdbook.log
+    tools/book-parity.py --self-test
+    tools/book-parity.py
+    tools/book-build.sh
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 
-# Serve the mdBook locally with live reload (http://localhost:3000).
-book:
-    mdbook serve docs/book --open
+# Serve the book of one language with live reload (http://localhost:3000): `just book fr`. The
+# language switch needs the whole site: `just docs`, then open target/book/index.html.
+book lang="en":
+    mdbook serve docs/book/{{lang}} --open
 
 # Build the Docker image (Therion and thkit) and check it: `just image` tags it thkit:local.
 image tag="thkit:local":

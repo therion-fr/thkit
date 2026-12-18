@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>thkit</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script>
+        // Opens the book in the language chosen before (lang.js), else in the language of the
+        // browser, else in English.
+        (() => {
+            let language = null;
+            try {
+                language = localStorage.getItem("thkit-language");
+            } catch {
+                // Storage refused: fall back to the browser.
+            }
+            if (language !== "en" && language !== "fr") {
+                const asked = navigator.languages || [navigator.language || ""];
+                const first = asked.map((tag) => tag.slice(0, 2).toLowerCase())
+                    .find((tag) => tag === "en" || tag === "fr");
+                language = first || "en";
+            }
+            location.replace(`${language}/`);
+        })();
+    </script>
+</head>
+<body>
+    <p><a href="en/" hreflang="en">thkit: English</a></p>
+    <p><a href="fr/" hreflang="fr" lang="fr">thkit : français</a></p>
+</body>
+</html>

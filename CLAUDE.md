@@ -6,9 +6,11 @@ topographies et les publie sur ngkarst par son API REST. Lot B1 du ticket chapea
 
 `CONTRIBUTING.md` fait foi pour le flux de travail, les commits et la qualité.
 
-Langue : **anglais** pour le code, les commentaires, la ligne de commande, le guide utilisateur,
-les commits et les titres de PR ; **français** pour les spécifications, le plan, les ADR, le
-guide développeur, les tickets et les descriptions de PR.
+Langue : **anglais** pour le code, les commentaires, la ligne de commande, les commits et les
+titres de PR ; **français** pour les spécifications, le plan, les ADR, les tickets et les
+descriptions de PR. Le livre (`docs/book`) existe dans les **deux langues** : `en/` et `fr/`, mêmes
+fichiers, même structure. Changer une page, c'est changer ses deux versions dans la même PR ;
+`tools/book-parity.py` vérifie la structure.
 
 ## Interdits
 
@@ -67,12 +69,12 @@ just image        # construit l'image Docker et la contrôle (tools/image-check.
 |---|---|
 | Savoir où en est le projet, quel ticket vient ensuite | `docs/plan/plan-developpement.md` |
 | Toucher à l'architecture | `docs/adr/` |
-| CI, image Docker, runner | `docs/book/src/developpeur/ci.md` |
-| Changer le parseur | `docs/specs/spec-parseur.md`, `docs/book/src/developpeur/parseur.md` |
-| Écrire un visiteur, changer une transformation | `docs/specs/spec-visiteurs.md`, `docs/book/src/developpeur/visiteurs.md` |
-| Changer le lecteur ou l'issue de suivi | `docs/book/src/developpeur/integration.md` |
-| Changer les liens `thconfig`-cavité (`link-init`, `link-update`) | `docs/specs/spec-liens.md`, `docs/book/src/user/links.md` |
-| Utiliser l'image dans la CI d'un dépôt de topographies | `docs/book/src/user/ci.md` |
+| CI, image Docker, runner | `docs/book/fr/src/developer/ci.md` |
+| Changer le parseur | `docs/specs/spec-parseur.md`, `docs/book/fr/src/developer/parser.md` |
+| Écrire un visiteur, changer une transformation | `docs/specs/spec-visiteurs.md`, `docs/book/fr/src/developer/visitors.md` |
+| Changer le lecteur ou l'issue de suivi | `docs/book/fr/src/developer/integration.md` |
+| Changer les liens `thconfig`-cavité (`link-init`, `link-update`) | `docs/specs/spec-liens.md`, `docs/book/fr/src/user/links.md` |
+| Utiliser l'image dans la CI d'un dépôt de topographies | `docs/book/fr/src/user/ci.md` |
 
 ## Vérifier avant d'écrire
 
@@ -105,4 +107,4 @@ Ces règles priment sur les skills `forge` :
 
 Un push sur `main` publie l'image Docker sous l'étiquette `main`, une étiquette de version
 `vX.Y.Z` la publie sous `X.Y.Z` et `latest` (`.gitea/workflows/image.yaml`) : voir
-`docs/book/src/developpeur/ci.md`.
+`docs/book/fr/src/developer/ci.md`.

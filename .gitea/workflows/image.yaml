@@ -1,4 +1,4 @@
-# Docker image archive.cds74.org/cds74/thkit (Dockerfile, docs/book/src/developpeur/ci.md).
+# Docker image archive.cds74.org/cds74/thkit (Dockerfile, docs/book/en/src/developer/ci.md).
 #
 # - Pull request that touches the image or the code of thkit: build and check, no push.
 # - Push to main: build, check, push as :<sha> and :main, then a trial job in the image.
@@ -69,9 +69,9 @@ jobs:
         if: always() && github.event_name == 'push'
         run: docker logout "$REGISTRY"
 
-  # A job of a survey repository, as the user guide shows it (docs/book/src/user/ci.md): the image
-  # read with the credentials of the registry, actions/checkout run by the Node.js of the image,
-  # then a public sample of Therion compiled into PDF.
+  # A job of a survey repository, as the user guide shows it (docs/book/en/src/user/ci.md): the
+  # image read with the credentials of the registry, actions/checkout run by the Node.js of the
+  # image, then a public sample of Therion compiled into PDF.
   trial:
     needs: build
     if: github.event_name == 'push'

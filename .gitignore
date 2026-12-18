@@ -19,7 +19,7 @@ __pycache__/
 .DS_Store
 
 # --- Generated documentation ---
-/docs/book/book/
+# The book is built into target/book (tools/book-build.sh).
 mdbook.log
 
 # --- Therion outputs of local trials ---

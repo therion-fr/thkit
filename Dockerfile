@@ -10,7 +10,7 @@
 # thkit_parser::THERION_VERSION (cargo xtask therion-version).
 #
 # Node.js runs the JavaScript actions (actions/checkout…) that a job runs inside this image: the
-# runner executes them with the `node` of the job container (docs/book/src/developpeur/ci.md).
+# runner executes them with the `node` of the job container (docs/book/en/src/developer/ci.md).
 
 ARG DEBIAN=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # The Rust version of rust-toolchain.toml.

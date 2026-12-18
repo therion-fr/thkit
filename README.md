@@ -4,11 +4,12 @@ Therion toolkit for cave survey repositories: a lossless parser of Therion proje
 its syntax tree, and a CI tool that compiles the Therion outputs of a survey repository and
 publishes them on [ngkarst](https://archive.cds74.org/CDS74/ngkarst) through its REST API.
 
-- User guide and developer guide: the mdBook of `docs/book` (`just book`).
+- User guide and developer guide: the mdBook of `docs/book`, in English and in French
+  (`just docs`, then `target/book/index.html`).
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md); plan of the work:
   [docs/plan/plan-developpement.md](docs/plan/plan-developpement.md).
 - Docker image for the CI of a survey repository: `archive.cds74.org/cds74/thkit`, with Therion
-  6.4.1 ([user guide](docs/book/src/user/ci.md)).
+  6.4.1 ([user guide](docs/book/en/src/user/ci.md)).
 
 ```sh
 just check   # every check of the CI

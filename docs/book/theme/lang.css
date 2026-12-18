@@ -1,0 +1,18 @@
+/* Language switch of the menu bar (lang.js). */
+.thkit-language {
+    display: inline-block;
+    margin: 0 0.5em;
+    padding: 0 0.4em;
+    border: 1px solid var(--icons);
+    border-radius: 4px;
+    color: var(--icons);
+    font-size: 1.4rem;
+    font-weight: bold;
+    line-height: 1.8;
+    text-decoration: none;
+}
+
+.thkit-language:hover {
+    color: var(--icons-hover);
+    border-color: var(--icons-hover);
+}

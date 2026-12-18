@@ -68,9 +68,16 @@ Closes #<n>
 ## Langue
 
 - **Anglais** : identifiants, commentaires et rustdoc, commentaires des fichiers de configuration
-  et de CI, aide et messages de la ligne de commande, guide utilisateur, messages de commit et
-  titres de PR.
-- **Français** : spécifications, plan, ADR, guide développeur, tickets et descriptions de PR.
+  et de CI, aide et messages de la ligne de commande, messages de commit et titres de PR.
+- **Français** : spécifications, plan, ADR, tickets et descriptions de PR.
+- **Les deux** : le livre, guide utilisateur et guide développeur. Les sources sont dans
+  `docs/book/en/src` et `docs/book/fr/src`, avec les mêmes fichiers.
+
+Une PR qui change une page du livre change ses deux versions. `tools/book-parity.py` compare les
+deux arbres : mêmes fichiers, même sommaire, même suite de titres et de blocs de code dans chaque
+page. `just docs` et la CI le lancent. Les pages « Flux de travail » et « Qualité » du livre
+français incluent des sections de ce fichier ; leur version anglaise est une traduction, à tenir
+à jour avec lui.
 
 `typos` vérifie l'orthographe anglaise du code et des commentaires ; le Markdown en est exclu.
 

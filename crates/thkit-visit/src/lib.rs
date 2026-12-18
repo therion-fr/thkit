@@ -13,7 +13,7 @@
 //! - [`model`]: the header of a Survex 3D model, with its coordinate system.
 //!
 //! A visitor that counts the `equate` commands (the example of the developer guide,
-//! `docs/book/src/developpeur/visiteurs.md`):
+//! `docs/book/en/src/developer/visitors.md`):
 //!
 //! ```
 //! use thkit_parser::tree::{Command, Typed};

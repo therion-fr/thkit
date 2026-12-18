@@ -8,7 +8,7 @@ fusionner un changement du parseur, de l'issue de suivi ou des liens.
 ## Parseur sur un dépôt : `parse-check`
 
 La tâche lit chaque fichier des projets d'un dépôt, le réécrit et liste les diagnostics. Le guide
-[Le parseur Therion](parseur.md) la décrit. La CI la lance sur les exemples de Therion seulement.
+[Le parseur Therion](parser.md) la décrit. La CI la lance sur les exemples de Therion seulement.
 
 ## Lecteur contre Therion : `reader-check`
 

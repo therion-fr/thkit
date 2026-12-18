@@ -1,6 +1,6 @@
 //! The comparator on the samples of Therion. These tests run Therion: they are ignored by
 //! default and run by hand with `cargo nextest run -p thkit-visit --run-ignored only`, after
-//! `just samples` and `just image` (see `docs/book/src/developpeur/visiteurs.md`).
+//! `just samples` and `just image` (see `docs/book/en/src/developer/visitors.md`).
 //!
 //! `THKIT_THERION` chooses Therion: `docker:<image>` (default `docker:thkit:local`) or the path
 //! of a program. The tests on SCASSE clones need `THKIT_SCASSE`, the folder of the clones.

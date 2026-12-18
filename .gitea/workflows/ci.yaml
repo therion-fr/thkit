@@ -1,6 +1,6 @@
 # thkit continuous integration: the checks of `just check`, on each push to main and on each pull
 # request. Every job runs on the runner of archive.cds74.org (label ubuntu-latest, image
-# gitea/runner-images:ubuntu-latest, docs/book/src/developpeur/ci.md). The image has no Rust:
+# gitea/runner-images:ubuntu-latest, docs/book/en/src/developer/ci.md). The image has no Rust:
 # each job installs the toolchain of rust-toolchain.toml with rustup, and the tools with
 # cargo-binstall (prebuilt binaries), both cached. The Docker image is built by image.yaml.
 #
@@ -36,7 +36,8 @@ concurrency:
 
 jobs:
   lint:
-    # Formatting, clippy, width of the Markdown prose, mdBook and rustdoc without warnings.
+    # Formatting, clippy, width of the Markdown prose, the book in both languages (parity, build
+    # without warnings) and rustdoc without warnings.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -67,10 +68,11 @@ jobs:
         run: |
           tools/md-width.py --self-test
           tools/md-width.py
-      - name: mdBook
+      - name: Book, both languages
         run: |
-          mdbook build docs/book 2>&1 | tee mdbook.log
-          ! grep -E 'WARN|ERROR' mdbook.log
+          tools/book-parity.py --self-test
+          tools/book-parity.py
+          tools/book-build.sh
       - name: Rustdoc
         env:
           RUSTDOCFLAGS: "-D warnings"
