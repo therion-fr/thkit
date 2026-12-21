@@ -176,6 +176,14 @@ pub enum ReadError {
         /// Error of the file system.
         source: std::io::Error,
     },
+    /// The `thconfig` is not inside the root of [`read_project_within`].
+    #[error("{} is outside {}", path.display(), root.display())]
+    Outside {
+        /// Path of the `thconfig`.
+        path: PathBuf,
+        /// The root.
+        root: PathBuf,
+    },
 }
 
 /// Reads the project of a `thconfig`, without the trees of its files. Therion runs in the folder
@@ -187,6 +195,83 @@ pub enum ReadError {
 /// error: it goes to [`Project::missing`].
 pub fn read_project(thconfig: &Path) -> Result<Project, ReadError> {
     read_project_cached(thconfig, &mut ProjectCache::default())
+}
+
+/// [`read_project`], bounded to the files inside `root` (rule P-26): an inclusion that leaves
+/// `root`, by its path or by a symbolic link, is missing, and the loader tests no path outside
+/// `root`. A server that reads the projects of its users gives the root of their repository.
+///
+/// # Errors
+///
+/// [`ReadError::Outside`] if the `thconfig` is not inside `root`, [`ReadError::Io`] if `root` or
+/// the `thconfig` cannot be read.
+pub fn read_project_within(thconfig: &Path, root: &Path) -> Result<Project, ReadError> {
+    let bounds = Bounds::new(root)?;
+    let normalized = normalize(thconfig);
+    if !bounds.contains(&normalized)? {
+        return Err(ReadError::Outside {
+            path: normalized,
+            root: root.to_path_buf(),
+        });
+    }
+    load_within(
+        thconfig,
+        &mut ProjectCache::default(),
+        Keep::Project,
+        Some(bounds),
+    )
+    .map(|loaded| loaded.project)
+}
+
+/// The root that bounds the reading of a project: as written, and with its symbolic links
+/// resolved.
+struct Bounds {
+    written: PathBuf,
+    canonical: PathBuf,
+}
+
+impl Bounds {
+    fn new(root: &Path) -> Result<Self, ReadError> {
+        let canonical = std::fs::canonicalize(root).map_err(|source| ReadError::Io {
+            path: root.to_path_buf(),
+            source,
+        })?;
+        Ok(Self {
+            written: absolute(root),
+            canonical,
+        })
+    }
+
+    /// Whether `path` is inside the root as written, both made absolute against the working
+    /// folder: no file system access. A relative root (`.`) or a relative path compares the same
+    /// way as an absolute one.
+    fn holds(&self, path: &Path) -> bool {
+        absolute(path).starts_with(&self.written)
+    }
+
+    /// Whether the existing `path` is inside the root, symbolic links resolved.
+    fn contains(&self, path: &Path) -> Result<bool, ReadError> {
+        if !self.holds(path) {
+            return Ok(false);
+        }
+        let canonical = std::fs::canonicalize(path).map_err(|source| ReadError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Ok(canonical.starts_with(&self.canonical))
+    }
+
+    /// Whether `path`, inside the root as written, is a file whose target stays inside the root.
+    fn holds_file(&self, path: &Path) -> bool {
+        path.is_file()
+            && std::fs::canonicalize(path)
+                .is_ok_and(|canonical| canonical.starts_with(&self.canonical))
+    }
+}
+
+/// `path` made absolute against the working folder, then normalized: no file system access.
+fn absolute(path: &Path) -> PathBuf {
+    normalize(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
 }
 
 /// [`read_project`], with a cache of the data files that several projects share: a repository
@@ -330,6 +415,15 @@ enum Keep {
 }
 
 fn load(thconfig: &Path, cache: &mut ProjectCache, keep: Keep) -> Result<LoadedProject, ReadError> {
+    load_within(thconfig, cache, keep, None)
+}
+
+fn load_within(
+    thconfig: &Path,
+    cache: &mut ProjectCache,
+    keep: Keep,
+    bounds: Option<Bounds>,
+) -> Result<LoadedProject, ReadError> {
     let thconfig = normalize(thconfig);
     let bytes = std::fs::read(&thconfig).map_err(|source| ReadError::Io {
         path: thconfig.clone(),
@@ -343,6 +437,7 @@ fn load(thconfig: &Path, cache: &mut ProjectCache, keep: Keep) -> Result<LoadedP
         keep_trees: keep == Keep::Trees,
         keep_links: keep != Keep::Project,
         base,
+        bounds,
         project: Project {
             thconfig: thconfig.clone(),
             files: Vec::new(),
@@ -363,7 +458,7 @@ fn load(thconfig: &Path, cache: &mut ProjectCache, keep: Keep) -> Result<LoadedP
         contexts: Vec::new(),
     };
     let init = loader.base.join("therion.ini");
-    if init.is_file() {
+    if loader.is_file(&init) {
         loader.add_file(&init, FileRole::Init);
     }
     let mut stack = Vec::new();
@@ -443,6 +538,8 @@ struct Loader<'c> {
     keep_trees: bool,
     keep_links: bool,
     base: PathBuf,
+    /// The root that bounds the reading, if any (rule P-26).
+    bounds: Option<Bounds>,
     project: Project,
     seen: HashSet<(PathBuf, FileRole)>,
     sources: Vec<Source>,
@@ -456,6 +553,13 @@ struct Loader<'c> {
 }
 
 impl Loader<'_> {
+    /// Whether `path` is a file that the loader may read: inside the root, if there is one.
+    fn is_file(&self, path: &Path) -> bool {
+        self.bounds
+            .as_ref()
+            .map_or_else(|| path.is_file(), |bounds| bounds.holds_file(path))
+    }
+
     fn add_file(&mut self, path: &Path, role: FileRole) {
         if self.seen.insert((path.to_path_buf(), role)) {
             self.project.files.push(ProjectFile {
@@ -865,10 +969,21 @@ impl Loader<'_> {
         origin: Origin,
     ) -> Option<PathBuf> {
         let mut tried = Vec::new();
+        let mut outside = false;
         for folder in folders {
             for suffix in suffixes {
                 let candidate = normalize(&folder.join(format!("{name}{suffix}")));
-                if candidate.is_file() {
+                // Outside the root, the loader does not even test the path: whether a file of
+                // the machine exists stays unknown to the author of the project.
+                if self
+                    .bounds
+                    .as_ref()
+                    .is_some_and(|bounds| !bounds.holds(&candidate))
+                {
+                    outside = true;
+                    continue;
+                }
+                if self.is_file(&candidate) {
                     for path in tried {
                         if !self.project.shadowing.contains(&path) {
                             self.project.shadowing.push(path);
@@ -894,6 +1009,11 @@ impl Loader<'_> {
                 }
             }
         }
+        // Only when every candidate leaves the root: a bare name that is simply absent from the
+        // folders inside the root is a plain missing inclusion.
+        if outside && tried.is_empty() {
+            self.diagnostic(file, line, format!("`{name}` is outside the repository"));
+        }
         self.project.missing.push(MissingInclude {
             file: file.to_path_buf(),
             line,
@@ -908,7 +1028,10 @@ impl Loader<'_> {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "tests fail loudly")]
 
-    use super::{FileRole, ProjectCache, load_project, read_project, read_project_cached};
+    use super::{
+        FileRole, ProjectCache, load_project, read_project, read_project_cached,
+        read_project_within,
+    };
     use crate::export::ExportKind;
     use crate::occurrences::OccurrenceKind;
     use std::path::{Path, PathBuf};
@@ -983,6 +1106,129 @@ mod tests {
         assert_eq!(project.files[4].role, FileRole::Import);
         assert!(project.missing.is_empty(), "{:?}", project.missing);
         assert!(project.diagnostics.is_empty(), "{:?}", project.diagnostics);
+    }
+
+    #[test]
+    fn a_root_bounds_the_reading_without_testing_the_paths_outside() {
+        let tree = Tree::new(
+            "within",
+            &[
+                ("outside/secret.th", "survey secret\nendsurvey\n"),
+                (
+                    "depot/c/thconfig",
+                    "source /etc/hostname\nsource ../../outside/secret\nsource cave\n",
+                ),
+                ("depot/c/cave.th", "input ../shared/b.th2\ninput link\n"),
+                ("depot/shared/b.th2", ""),
+            ],
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(tree.path("outside/secret.th"), tree.path("depot/c/link.th"))
+            .unwrap();
+        let project =
+            read_project_within(&tree.path("depot/c/thconfig"), &tree.path("depot")).unwrap();
+        assert_eq!(
+            tree.relative(project.files.iter().map(|file| file.path.clone())),
+            ["depot/c/thconfig", "depot/c/cave.th", "depot/shared/b.th2"]
+        );
+        let missing: Vec<&str> = project.missing.iter().map(|m| m.name.as_str()).collect();
+        // Without symbolic links, `link.th` is simply absent: missing too.
+        assert_eq!(missing, ["/etc/hostname", "../../outside/secret", "link"]);
+        // Neither path outside the root was tried: no oracle of existence.
+        assert_eq!(project.missing[0].tried, Vec::<PathBuf>::new());
+        assert_eq!(project.missing[1].tried, Vec::<PathBuf>::new());
+        let messages: Vec<&str> = project
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "`/etc/hostname` is outside the repository",
+                "`../../outside/secret` is outside the repository"
+            ]
+        );
+        assert_eq!(project.surveys, []);
+
+        // Without a root, the same project reads the file outside.
+        let project = read_project(&tree.path("depot/c/thconfig")).unwrap();
+        assert!(
+            project
+                .files
+                .iter()
+                .any(|file| file.path.ends_with("outside/secret.th"))
+        );
+    }
+
+    #[test]
+    fn a_relative_root_bounds_the_reading_too() {
+        let tree = Tree::new(
+            "within-relative",
+            &[
+                (
+                    "depot/thconfig",
+                    "source /etc/hostname\nsource ../outside\nsource cave\n",
+                ),
+                ("depot/cave.th", ""),
+                ("outside.th", ""),
+            ],
+        );
+        // The same root, written relative to the working folder of the test, which it does not
+        // change: the tests of the process run at the same time.
+        let here = std::env::current_dir().unwrap();
+        let up = here.components().count() - 1;
+        let target = tree.path("depot");
+        let relative: PathBuf = std::iter::repeat_n(Path::new(".."), up)
+            .chain(
+                target
+                    .components()
+                    .skip(1)
+                    .map(|part| Path::new(part.as_os_str())),
+            )
+            .collect();
+        assert_eq!(super::absolute(&relative), super::absolute(&target));
+        for thconfig in [relative.join("thconfig"), target.join("thconfig")] {
+            let project = read_project_within(&thconfig, &relative).unwrap();
+            let missing: Vec<&str> = project.missing.iter().map(|m| m.name.as_str()).collect();
+            assert_eq!(missing, ["/etc/hostname", "../outside"]);
+            assert_eq!(project.missing[0].tried, Vec::<PathBuf>::new());
+            assert_eq!(project.missing[1].tried, Vec::<PathBuf>::new());
+            assert_eq!(project.files.len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_bare_name_absent_inside_the_root_is_only_missing() {
+        let tree = Tree::new(
+            "within-bare",
+            &[("depot/c/thconfig", "input ../../search.thc\nsource cave\n")],
+        );
+        let project =
+            read_project_within(&tree.path("depot/c/thconfig"), &tree.path("depot")).unwrap();
+        let messages: Vec<&str> = project
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect();
+        assert_eq!(messages, ["`../../search.thc` is outside the repository"]);
+        assert_eq!(project.missing[1].name, "cave");
+    }
+
+    #[test]
+    fn a_thconfig_outside_the_root_is_refused() {
+        let tree = Tree::new(
+            "within-refused",
+            &[("depot/a", ""), ("other/thconfig", "source x\n")],
+        );
+        assert!(matches!(
+            read_project_within(&tree.path("other/thconfig"), &tree.path("depot")),
+            Err(super::ReadError::Outside { .. })
+        ));
+        assert!(matches!(
+            read_project_within(&tree.path("depot/../other/thconfig"), &tree.path("depot")),
+            Err(super::ReadError::Outside { .. })
+        ));
     }
 
     #[test]

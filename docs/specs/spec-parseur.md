@@ -168,3 +168,8 @@ Vocabulaire :
   fichier et place du nom, nom écrit, fichier trouvé, dossier de recherche et suffixe ajouté. Il
   rend le contexte de chaque fichier de données : les `survey` qui contiennent sa première
   inclusion. `load_project_cached` rend les inclusions et les contextes avec ou sans les arbres.
+- **P-26** `read_project_within` lit un projet dans une racine donnée. Une inclusion dont le
+  chemin sort de la racine est manquante, avec un diagnostic, et le parseur ne teste pas ce
+  chemin : l'auteur du projet n'apprend pas si un fichier de la machine existe. Une inclusion qui
+  sort de la racine par un lien symbolique est manquante aussi. Un `thconfig` hors de la racine
+  est refusé. Un serveur qui lit les projets de ses utilisateurs donne la racine de leur dépôt.
