@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use thkit_ngkarst::{Cavity, Entrance, Position};
+use thkit_parser::tree::{LineKind, Node, SourceFile};
 
 use super::names::Words;
 
@@ -33,6 +34,8 @@ pub(crate) enum Clue {
     Export(String),
     /// An entrance of the project lies near an entrance of the cavity.
     Entrance(u32),
+    /// The `thconfig` declares the cavity (rule L-11b), among this number of declared cavities.
+    Declaration(usize),
 }
 
 /// A name written in the tracking issue, without what Markdown would act on: a link, a mention,
@@ -54,6 +57,10 @@ impl Clue {
             Self::Directory(name) => format!("directory « {} »", plain(name)),
             Self::Export(name) => format!("export « {} »", plain(name)),
             Self::Entrance(metres) => format!("entrance {metres} m"),
+            Self::Declaration(1) => "declaration in the thconfig".to_owned(),
+            Self::Declaration(count) => {
+                format!("declaration in the thconfig, one of {count} cavities declared")
+            }
         }
     }
 
@@ -62,6 +69,7 @@ impl Clue {
             Self::Directory(_) => 0,
             Self::Export(_) => 1,
             Self::Entrance(_) => 2,
+            Self::Declaration(_) => 3,
         }
     }
 }
@@ -235,6 +243,131 @@ fn leads(candidates: &[Candidate]) -> bool {
             .all(|rival| rival.strength() <= 1 && first.strength() >= rival.strength() + 2)
 }
 
+/// The keyword that opens a declaration (rule L-11b), in lower case.
+const DECLARATION_KEYWORD: &str = "ngkarst:";
+
+/// The word that follows the keyword of a declaration (rule L-11b), in lower case.
+const DECLARATION_OBJECT: &str = "cavite";
+
+/// `text` without `prefix` at its start, if it starts with it in any case of ASCII letters.
+fn strip_prefix_ignoring_case<'t>(text: &'t str, prefix: &str) -> Option<&'t str> {
+    let head = text.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        text.get(prefix.len()..)
+    } else {
+        None
+    }
+}
+
+/// `true` for a uuid in its canonical form: 32 hexadecimal digits in groups of 8-4-4-4-12.
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.char_indices().all(|(index, c)| match index {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// The uuid that one comment line declares (rule L-11b), in lower case:
+/// `# ngkarst: cavite <uuid>`. Any other text declares nothing.
+pub(crate) fn declared_uuid(line: &str) -> Option<String> {
+    let rest = line.trim_start().strip_prefix('#')?.trim_start();
+    let rest = strip_prefix_ignoring_case(rest, DECLARATION_KEYWORD)?.trim_start();
+    let rest = strip_prefix_ignoring_case(rest, DECLARATION_OBJECT)?;
+    if !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let uuid = rest.trim();
+    is_uuid(uuid).then(|| uuid.to_ascii_lowercase())
+}
+
+/// The uuids that the comment lines of a `thconfig` declare (rule L-11b), once each, in the order
+/// of the file.
+pub(crate) fn declarations(file: &SourceFile) -> Vec<String> {
+    fn walk(nodes: &[Node], found: &mut Vec<String>) {
+        for node in nodes {
+            match node {
+                Node::Line(line) if line.kind == LineKind::Comment => {
+                    if let Some(uuid) = declared_uuid(&line.line.text)
+                        && !found.contains(&uuid)
+                    {
+                        found.push(uuid);
+                    }
+                }
+                Node::Block(block) => walk(&block.nodes, found),
+                Node::Line(_) | Node::Command(_) => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&file.nodes, &mut found);
+    found
+}
+
+/// What the declarations of a `thconfig` decide (rule L-11b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Declared {
+    /// The `thconfig` declares no cavity: the other clues decide.
+    Nothing,
+    /// The `thconfig` declares one cavity, and ngkarst has it: link it.
+    Known(Candidate),
+    /// The declaration cannot be linked, for this reason: no link, and a proposal for each
+    /// declared cavity.
+    Refused(String, Vec<Candidate>),
+}
+
+/// The decision of the declarations of a `thconfig` (rule L-11b).
+pub(crate) fn declared(uuids: &[String], cavities: &[Cavity]) -> Declared {
+    let count = uuids.len();
+    let candidates: Vec<Candidate> = uuids
+        .iter()
+        .map(|uuid| {
+            let known = cavities
+                .iter()
+                .find(|cavity| cavity.uuid.eq_ignore_ascii_case(uuid));
+            Candidate {
+                uuid: known.map_or_else(|| uuid.clone(), |cavity| cavity.uuid.clone()),
+                name: known
+                    .map_or_else(|| "not in ngkarst".to_owned(), |cavity| cavity.name.clone()),
+                clues: vec![Clue::Declaration(count)],
+                named: known.is_some(),
+            }
+        })
+        .collect();
+    match candidates.as_slice() {
+        [] => Declared::Nothing,
+        [single] if single.named => Declared::Known(single.clone()),
+        [single] => Declared::Refused(
+            format!("the declared cavity {} is not in ngkarst", single.uuid),
+            candidates,
+        ),
+        _ => Declared::Refused(
+            format!(
+                "the thconfig declares {count} cavities: {}",
+                uuids.join(", ")
+            ),
+            candidates,
+        ),
+    }
+}
+
+/// The proposals of a `thconfig` whose declaration cannot be linked (rule L-11b): the declared
+/// cavities first, then the candidates of the other clues, at most [`MAX_PROPOSALS`]. A candidate
+/// that is also declared gets the clue of the declaration.
+pub(crate) fn with_declared(declared: Vec<Candidate>, others: Vec<Candidate>) -> Vec<Candidate> {
+    let mut list = declared;
+    for mut other in others {
+        if let Some(same) = list.iter_mut().find(|known| known.uuid == other.uuid) {
+            other.clues.append(&mut same.clues);
+            *same = other;
+        } else {
+            list.push(other);
+        }
+    }
+    list.truncate(MAX_PROPOSALS);
+    list
+}
+
 /// Great-circle distance between two positions, in metres (haversine).
 fn distance_metres(left: Position, right: Position) -> f64 {
     const EARTH_RADIUS_METRES: f64 = 6_371_000.0;
@@ -248,8 +381,136 @@ fn distance_metres(left: Position, right: Position) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Candidate, Clue, Decision, Facts, candidates, decide, directory_name};
+    use super::{
+        Candidate, Clue, Decision, Declared, Facts, candidates, decide, declarations, declared,
+        declared_uuid, directory_name, with_declared,
+    };
     use thkit_ngkarst::{Cavity, CavityRef, Entrance, Position};
+    use thkit_parser::tree::{FileKind, parse};
+
+    const UUID: &str = "0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09";
+    const OTHER: &str = "1c8d3b7f-3a4e-4d2c-8b9f-6e5a4d3c2b1a";
+
+    #[test]
+    fn a_comment_line_declares_a_cavity() {
+        let expected = Some(UUID.to_owned());
+        assert_eq!(
+            declared_uuid(&format!("# ngkarst: cavite {UUID}")),
+            expected
+        );
+        assert_eq!(
+            declared_uuid(&format!("  #ngkarst:cavite\t{UUID}  ")),
+            expected
+        );
+        assert_eq!(
+            declared_uuid(&format!("# NGKARST: Cavite {}", UUID.to_uppercase())),
+            expected
+        );
+    }
+
+    #[test]
+    fn any_other_comment_declares_nothing() {
+        for line in [
+            format!("ngkarst: cavite {UUID}"),
+            format!("# ngkarst cavite {UUID}"),
+            format!("# ngkarst: cavité {UUID}"),
+            format!("# ngkarst: cavites {UUID}"),
+            format!("# ngkarst: cavite{UUID}"),
+            format!("# ngkarst: entree {UUID}"),
+            format!("# ngkarst: cavite {UUID} Gouffre P9"),
+            format!("# ngkarst: cavite {{{UUID}}}"),
+            "# ngkarst: cavite 0b7c2a6e2f3d4c1b9a8e5d4f3c2b1a09".to_owned(),
+            "# ngkarst: cavite 0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a0g".to_owned(),
+            "# ngkarst: cavite".to_owned(),
+            "# ngkarst: cavite é".to_owned(),
+        ] {
+            assert_eq!(declared_uuid(&line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_declarations_come_from_the_comments_of_the_thconfig_once_each() {
+        let text = format!(
+            "# ngkarst: cavite {UUID}\nsource cavite\n# ngkarst: cavite {}\n\
+             layout l\n  # ngkarst: cavite {OTHER}\nendlayout\n\
+             export map -o x.pdf # ngkarst: cavite 2d9e4c80-4b5f-4e3d-9ca0-7f6b5e4d3c2b\n",
+            UUID.to_uppercase()
+        );
+        let file = parse(
+            std::path::Path::new("thconfig"),
+            text.into_bytes(),
+            FileKind::Config,
+        );
+        assert_eq!(declarations(&file), [UUID, OTHER]);
+    }
+
+    #[test]
+    fn a_known_declared_cavity_is_linked() {
+        let cavities = [cavity(UUID, "Gouffre P9")];
+        let Declared::Known(candidate) = declared(&[UUID.to_owned()], &cavities) else {
+            panic!("a link is expected");
+        };
+        assert_eq!(candidate.uuid, UUID);
+        assert_eq!(candidate.clue_text(), "declaration in the thconfig");
+        assert_eq!(declared(&[], &cavities), Declared::Nothing);
+    }
+
+    #[test]
+    fn an_unknown_declared_cavity_is_refused() {
+        let Declared::Refused(reason, list) =
+            declared(&[UUID.to_owned()], &[cavity(OTHER, "Gouffre Z1")])
+        else {
+            panic!("a refusal is expected");
+        };
+        assert_eq!(
+            reason,
+            format!("the declared cavity {UUID} is not in ngkarst")
+        );
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "not in ngkarst");
+    }
+
+    #[test]
+    fn two_declared_cavities_are_refused_even_if_both_are_known() {
+        let cavities = [cavity(UUID, "Gouffre P9"), cavity(OTHER, "Gouffre Z1")];
+        let Declared::Refused(reason, list) =
+            declared(&[UUID.to_owned(), OTHER.to_owned()], &cavities)
+        else {
+            panic!("a refusal is expected");
+        };
+        assert_eq!(
+            reason,
+            format!("the thconfig declares 2 cavities: {UUID}, {OTHER}")
+        );
+        assert_eq!(
+            list[1].clue_text(),
+            "declaration in the thconfig, one of 2 cavities declared"
+        );
+    }
+
+    #[test]
+    fn a_declared_cavity_that_a_clue_points_to_is_one_proposal() {
+        let declared_one = Candidate {
+            uuid: UUID.to_owned(),
+            name: "not in ngkarst".to_owned(),
+            clues: vec![Clue::Declaration(2)],
+            named: false,
+        };
+        let pointed = Candidate {
+            uuid: UUID.to_owned(),
+            name: "Gouffre P9".to_owned(),
+            clues: vec![Clue::Directory("P9".to_owned())],
+            named: true,
+        };
+        let list = with_declared(vec![declared_one], vec![pointed, candidate("b", 1, true)]);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "Gouffre P9");
+        assert_eq!(
+            list[0].clue_text(),
+            "directory « P9 », declaration in the thconfig, one of 2 cavities declared"
+        );
+        assert_eq!(list[1].uuid, "b");
+    }
 
     fn cavity(uuid: &str, name: &str) -> Cavity {
         Cavity {

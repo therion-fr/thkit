@@ -68,6 +68,28 @@ chiffres (`P9`, `A2`) est un code de cavité : deux codes différents ne corresp
 - **Tout autre cas :** `link-init` écrit ses candidates dans l'issue, avec les indices de chacune,
   et attend un humain. Il ne crée aucun dossier.
 
+### Déclarer la cavité dans le `thconfig`
+
+Une ligne de commentaire du `thconfig` peut nommer sa cavité par son uuid de ngkarst. Underock
+écrit cette ligne en tête du `thconfig` d'une topo neuve :
+
+```text
+# ngkarst: cavite 0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09
+```
+
+Cette déclaration passe avant les trois indices :
+
+| Le `thconfig` déclare | `link-init` et `link-update` |
+|---|---|
+| une cavité de ngkarst | écrivent le lien et créent le dossier, sans lire les entrées ni lancer Therion |
+| un uuid que ngkarst ne connaît pas | n'écrivent aucun lien ; le journal dit `the declared cavity … is not in ngkarst` |
+| deux cavités différentes ou plus | n'écrivent aucun lien ; le journal dit `the thconfig declares … cavities` |
+
+Sans lien, les cavités déclarées viennent en tête des propositions. Une déclaration ne remplace
+jamais votre choix : une ligne qui a une cavité ou la case `Ne pas publier` cochée reste telle
+quelle. La ligne doit avoir exactement cette forme ; seules la casse des mots et les espaces
+peuvent changer. Une autre ligne de commentaire ne déclare rien.
+
 ## Corriger un lien
 
 Modifier l'issue de suivi dans la forge. `link-update` lit vos modifications à son passage
@@ -115,9 +137,9 @@ avec la raison. Chaque projet compte dans un seul total. `Therion fails` n'est p
 projet ne compile pas, donc `link-init` ne peut pas lire ses entrées et ne le lie jamais seul.
 
 `link-update` vérifie un lien quand vous l'écrivez ou le changez. L'avertissement `no clue supports
-the link` dit que le nom du dossier, les noms des exports et les entrées ne désignent pas la
-cavité. Il n'arrête rien, et le lien peut être juste : vérifier que vous avez copié la bonne
-cavité. thkit le dit une seule fois.
+the link` dit que la déclaration, le nom du dossier, les noms des exports et les entrées ne
+désignent pas la cavité. Il n'arrête rien, et le lien peut être juste : vérifier que vous avez
+copié la bonne cavité. thkit le dit une seule fois.
 
 `link-update` vérifie les lignes qui ont changé, et les fichiers que Git a changés depuis le
 dernier commit traité. `--all` vérifie toutes les lignes, et lit toujours les renommages dans Git.

@@ -11,7 +11,10 @@ use thkit_forge::tracking::{self, ABSENT, CavityRef, Proposal, SyncAction, Track
 use thkit_forge::{Forge, Language};
 use thkit_ngkarst::{Cavity, Entrance, Error as NgkError, Folder};
 
-use super::clues::{Decision, Facts, MAX_DISTANCE_METRES, candidates, decide, plain};
+use super::clues::{
+    Candidate, Decision, Declared, Facts, MAX_DISTANCE_METRES, candidates, decide, declared, plain,
+    with_declared,
+};
 use super::{EntranceSource, MAX_REFERENCE, Ngkarst, NoEntrances, ProjectInfo, reference, title};
 use crate::Error;
 use crate::publish::engine::code_safe;
@@ -636,6 +639,14 @@ impl Engine<'_> {
         let Some(cavity) = row.cavity.as_deref() else {
             return;
         };
+        // The declaration of the `thconfig` is a clue too (rule L-11b).
+        if project
+            .declared
+            .iter()
+            .any(|uuid| uuid.eq_ignore_ascii_case(cavity))
+        {
+            return;
+        }
         let mut facts = Facts {
             thconfig: project.thconfig.clone(),
             exports: project.exports.clone(),
@@ -774,7 +785,7 @@ impl Engine<'_> {
         Outcome::ok(Kind::Linked, marker)
     }
 
-    /// The decision of `link-init` for one project (rules L-10 to L-12).
+    /// The decision of `link-init` for one project (rules L-10 to L-12, L-11b).
     fn decide(&mut self, pass: &mut Pass, cavities: &[Cavity], project: &ProjectInfo) -> Outcome {
         if project.exports.is_empty() {
             pass.summary
@@ -782,6 +793,19 @@ impl Engine<'_> {
                 .push(format!("{}: no export", project.thconfig));
             return Outcome::ok(Kind::NoExport, "no export");
         }
+        // A declared cavity that ngkarst has decides alone: no other clue, no Therion (rule L-11b).
+        let refused = match declared(&project.declared, cavities) {
+            Declared::Known(candidate) => return self.link(pass, cavities, project, candidate),
+            Declared::Refused(reason, list) => {
+                pass.summary.lines.push(format!(
+                    "{}: no link: {}",
+                    project.thconfig,
+                    plain(&reason)
+                ));
+                Some(list)
+            }
+            Declared::Nothing => None,
+        };
         if let Err(error) = self.known_entrances(pass) {
             return Outcome::error(&error);
         }
@@ -817,60 +841,30 @@ impl Engine<'_> {
         };
         // Without the entrances the clues are incomplete: a link would rest on a part of them
         // (rule L-09).
+        // A declaration that cannot be linked forbids a link too (rule L-11b).
         let decision = match decide(candidates(
             &facts,
             cavities,
             pass.ngkarst_entrances.as_deref().unwrap_or_default(),
         )) {
-            Decision::Link(candidate) if therion_failed => Decision::Propose(vec![candidate]),
+            Decision::Link(candidate) if therion_failed || refused.is_some() => {
+                Decision::Propose(vec![candidate])
+            }
             other => other,
         };
-        match decision {
-            Decision::Link(candidate) => {
-                pass.summary.lines.push(format!(
-                    "{}: link to {} ({}): {}",
-                    project.thconfig,
-                    code_safe(&candidate.name),
-                    candidate.uuid,
-                    candidate.clue_text()
-                ));
-                pass.edits.push(Edit::SetCavity {
-                    thconfig: project.thconfig.clone(),
-                    uuid: candidate.uuid.clone(),
-                });
-                let row = Row {
-                    cavity: Some(candidate.uuid),
-                    do_not_publish: false,
-                    last_run: String::new(),
-                    proposals: 0,
-                };
-                self.settle(pass, cavities, &project.thconfig, &row)
+        let decision = match (refused, decision) {
+            (Some(list), Decision::Propose(others)) => {
+                Decision::Propose(with_declared(list, others))
             }
+            (Some(list), Decision::NoCandidate) => {
+                Decision::Propose(with_declared(list, Vec::new()))
+            }
+            (_, other) => other,
+        };
+        match decision {
+            Decision::Link(candidate) => self.link(pass, cavities, project, candidate),
             Decision::Propose(list) => {
-                pass.summary.lines.push(format!(
-                    "{}: waiting for a human, {} proposals:",
-                    project.thconfig,
-                    list.len()
-                ));
-                for candidate in &list {
-                    pass.summary.lines.push(format!(
-                        "  {} ({}): {}",
-                        candidate.uuid,
-                        plain(&candidate.name),
-                        candidate.clue_text()
-                    ));
-                }
-                let texts = list
-                    .iter()
-                    .map(|candidate| {
-                        let name = plain(&candidate.name);
-                        format!(" → {} ({name}) — {}", candidate.uuid, candidate.clue_text())
-                    })
-                    .collect();
-                pass.edits.push(Edit::SetProposals {
-                    thconfig: project.thconfig.clone(),
-                    texts,
-                });
+                propose(pass, &project.thconfig, &list);
                 unlinked(Kind::Waiting, "waiting")
             }
             Decision::NoCandidate => {
@@ -880,6 +874,35 @@ impl Engine<'_> {
                 unlinked(Kind::NoCandidate, "no candidate")
             }
         }
+    }
+
+    /// Writes the link of a project to a candidate and brings its folder in line (rules L-11,
+    /// L-11b and L-15).
+    fn link(
+        &mut self,
+        pass: &mut Pass,
+        cavities: &[Cavity],
+        project: &ProjectInfo,
+        candidate: Candidate,
+    ) -> Outcome {
+        pass.summary.lines.push(format!(
+            "{}: link to {} ({}): {}",
+            project.thconfig,
+            code_safe(&candidate.name),
+            candidate.uuid,
+            candidate.clue_text()
+        ));
+        pass.edits.push(Edit::SetCavity {
+            thconfig: project.thconfig.clone(),
+            uuid: candidate.uuid.clone(),
+        });
+        let row = Row {
+            cavity: Some(candidate.uuid),
+            do_not_publish: false,
+            last_run: String::new(),
+            proposals: 0,
+        };
+        self.settle(pass, cavities, &project.thconfig, &row)
     }
 
     /// The folder of a renamed `thconfig` takes the new reference (rule L-24). `Err` gives the
@@ -973,6 +996,33 @@ impl Engine<'_> {
             past.to_owned()
         }
     }
+}
+
+/// Reports the proposals of a project and writes them in the issue (rule L-12).
+fn propose(pass: &mut Pass, thconfig: &str, list: &[Candidate]) {
+    pass.summary.lines.push(format!(
+        "{thconfig}: waiting for a human, {} proposals:",
+        list.len()
+    ));
+    for candidate in list {
+        pass.summary.lines.push(format!(
+            "  {} ({}): {}",
+            candidate.uuid,
+            plain(&candidate.name),
+            candidate.clue_text()
+        ));
+    }
+    let texts = list
+        .iter()
+        .map(|candidate| {
+            let name = plain(&candidate.name);
+            format!(" → {} ({name}) — {}", candidate.uuid, candidate.clue_text())
+        })
+        .collect();
+    pass.edits.push(Edit::SetProposals {
+        thconfig: thconfig.to_owned(),
+        texts,
+    });
 }
 
 /// The target of a pending rename keeps the state that an earlier pass wrote (rule L-24).
@@ -1236,6 +1286,7 @@ mod tests {
             Ok(self.cavities.clone())
         }
         fn entrances(&self) -> Result<Vec<Entrance>, NgkError> {
+            self.check("entrances")?;
             Ok(self.entrances.clone())
         }
         fn find_folders(&self, reference: &str) -> Result<Vec<Folder>, NgkError> {
@@ -1318,6 +1369,7 @@ mod tests {
         ProjectInfo {
             thconfig: thconfig.to_owned(),
             exports: exports.iter().map(|name| (*name).to_owned()).collect(),
+            declared: Vec::new(),
         }
     }
 
@@ -2426,5 +2478,214 @@ mod tests {
             let (found, runs) = warnings("zone/A1/thconfig", &ok, Ok(Vec::new()), &mode);
             assert_eq!((found.len(), runs), (0, 0), "{found:?}");
         }
+    }
+
+    /// A project whose `thconfig` declares these cavities (rule L-11b).
+    fn declaring(thconfig: &str, exports: &[&str], declared: &[&str]) -> ProjectInfo {
+        ProjectInfo {
+            declared: declared.iter().map(|uuid| (*uuid).to_owned()).collect(),
+            ..project(thconfig, exports)
+        }
+    }
+
+    #[test]
+    fn a_known_declared_cavity_links_against_the_clues_and_without_therion() {
+        let forge = Forges::default();
+        let ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9"), (Z1, "Gouffre Z1")])
+            .failing("entrances");
+        // The directory and the export point to Z1, and Therion fails: the declaration wins.
+        let mut broken = Failing(Vec::new(), true);
+        let summary = pass_with(
+            &forge,
+            &ngkarst,
+            &mut broken,
+            &[declaring(Z1_CONFIG, &["z1"], &[P9])],
+            &Mode::Init(Vec::new()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(summary.errors, 0, "{:?}", summary.lines);
+        assert_eq!(summary.tally.linked, 1);
+        assert!(
+            summary.lines.contains(&format!(
+                "{Z1_CONFIG}: link to Gouffre Martel P9 ({P9}): declaration in the thconfig"
+            )),
+            "{:?}",
+            summary.lines
+        );
+        assert_eq!(
+            ngkarst.writes(),
+            [format!("create {P9} Z1/thconfig {REPO}#{Z1_CONFIG}")]
+        );
+        let tracking = forge.tracking();
+        assert_eq!(tracking.links[0].cavity.as_ref().unwrap().uuid, P9);
+        assert_eq!(tracking.links[0].last_run, format!("ok {P9}"));
+        assert_eq!(tracking.proposals, []);
+    }
+
+    #[test]
+    fn update_links_a_new_thconfig_that_declares_its_cavity() {
+        let forge = Forges::with_rows(&[], &[]);
+        let ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9")]);
+        let summary = pass(
+            &forge,
+            &ngkarst,
+            &[declaring("zone/neuve/thconfig", &["neuve"], &[P9])],
+            &update(),
+            false,
+        );
+        assert_eq!(summary.tally.linked, 1, "{:?}", summary.lines);
+        assert_eq!(
+            ngkarst.writes(),
+            [format!(
+                "create {P9} neuve/thconfig {REPO}#zone/neuve/thconfig"
+            )]
+        );
+    }
+
+    #[test]
+    fn an_unknown_declared_cavity_never_links_and_says_why() {
+        let forge = Forges::default();
+        let ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9")]);
+        // Without the declaration, the directory and the export would link P9.
+        let summary = pass(
+            &forge,
+            &ngkarst,
+            &[declaring(P9_CONFIG, &["martel-p9"], &[Z1])],
+            &Mode::Init(Vec::new()),
+            false,
+        );
+        assert_eq!(summary.errors, 0);
+        assert_eq!(summary.tally.waiting, 1);
+        assert_eq!(ngkarst.writes(), Vec::<String>::new());
+        assert!(
+            summary.lines.contains(&format!(
+                "{P9_CONFIG}: no link: the declared cavity {Z1} is not in ngkarst"
+            )),
+            "{:?}",
+            summary.lines
+        );
+        let tracking = forge.tracking();
+        assert!(tracking.links[0].cavity.is_none());
+        assert_eq!(tracking.links[0].last_run, "waiting");
+        let texts: Vec<&str> = tracking
+            .proposals
+            .iter()
+            .map(|proposal| proposal.text.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                format!(" → {Z1} (not in ngkarst) — declaration in the thconfig"),
+                format!(" → {P9} (Gouffre Martel P9) — directory « P9 », export « martel-p9 »"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unknown_declared_cavity_without_any_clue_is_still_a_proposal() {
+        let forge = Forges::default();
+        let ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9")]);
+        let summary = pass(
+            &forge,
+            &ngkarst,
+            &[declaring("zone/xyz/thconfig", &["xyz"], &[Z1])],
+            &Mode::Init(Vec::new()),
+            false,
+        );
+        assert_eq!(summary.tally.waiting, 1);
+        assert_eq!(summary.tally.no_candidate, 0);
+        assert_eq!(forge.tracking().proposals.len(), 1);
+    }
+
+    #[test]
+    fn two_declared_cavities_never_link() {
+        let forge = Forges::default();
+        let ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9"), (Z1, "Gouffre Z1")]);
+        let summary = pass(
+            &forge,
+            &ngkarst,
+            &[declaring(P9_CONFIG, &["martel-p9"], &[P9, Z1])],
+            &Mode::Init(Vec::new()),
+            false,
+        );
+        assert_eq!(summary.tally.waiting, 1);
+        assert_eq!(ngkarst.writes(), Vec::<String>::new());
+        assert!(
+            summary.lines.contains(&format!(
+                "{P9_CONFIG}: no link: the thconfig declares 2 cavities: {P9}, {Z1}"
+            )),
+            "{:?}",
+            summary.lines
+        );
+        let texts: Vec<String> = forge
+            .tracking()
+            .proposals
+            .iter()
+            .map(|proposal| proposal.text.clone())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                format!(
+                    " → {P9} (Gouffre Martel P9) — directory « P9 », export « martel-p9 », \
+                     declaration in the thconfig, one of 2 cavities declared"
+                ),
+                format!(
+                    " → {Z1} (Gouffre Z1) — declaration in the thconfig, one of 2 cavities \
+                     declared"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_declaration_never_changes_what_a_human_decided() {
+        let forge = Forges::with_rows(
+            &[
+                (P9_CONFIG, Some(Z1), false, &format!("ok {Z1}")),
+                (Z1_CONFIG, None, true, "not published"),
+            ],
+            &[],
+        );
+        let ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9"), (Z1, "Gouffre Z1")])
+            .folder(P9_CONFIG, Z1);
+        let projects = [
+            declaring(P9_CONFIG, &["martel-p9"], &[P9]),
+            declaring(Z1_CONFIG, &["z1"], &[P9]),
+        ];
+        for mode in [
+            Mode::Init(Vec::new()),
+            Mode::Update(UpdateOptions {
+                all: true,
+                ..UpdateOptions::default()
+            }),
+        ] {
+            let summary = pass(&forge, &ngkarst, &projects, &mode, false);
+            assert_eq!(summary.errors, 0, "{:?}", summary.lines);
+            assert_eq!(ngkarst.writes(), Vec::<String>::new());
+            let tracking = forge.tracking();
+            assert_eq!(tracking.links[0].cavity.as_ref().unwrap().uuid, Z1);
+            assert!(tracking.links[1].cavity.is_none());
+            assert!(tracking.links[1].do_not_publish);
+        }
+    }
+
+    #[test]
+    fn a_link_that_the_declaration_supports_gets_no_warning() {
+        let forge = Forges::with_rows(&[("zone/x/thconfig", Some(P9), false, "waiting")], &[]);
+        let ngkarst = Memory::with_cavities(&[(P9, "Gouffre Martel P9")]);
+        let summary = pass(
+            &forge,
+            &ngkarst,
+            &[declaring("zone/x/thconfig", &["x"], &[P9])],
+            &update(),
+            false,
+        );
+        assert!(
+            !summary.lines.iter().any(|line| line.contains("warning")),
+            "{:?}",
+            summary.lines
+        );
     }
 }

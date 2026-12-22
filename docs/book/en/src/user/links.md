@@ -67,6 +67,28 @@ and digits (`P9`, `A2`) is a code of cavity: two different codes never agree.
 - **Any other case:** `link-init` writes its candidates in the issue, with the clues of each, and
   waits for a human. It creates no folder.
 
+### Declare the cavity in the `thconfig`
+
+A comment line of the `thconfig` can name its cavity by its uuid in ngkarst. Underock writes this
+line at the top of the `thconfig` of a new survey:
+
+```text
+# ngkarst: cavite 0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09
+```
+
+This declaration comes before the three clues:
+
+| The `thconfig` declares | `link-init` and `link-update` |
+|---|---|
+| a cavity of ngkarst | write the link and create the folder, without reading the entrances or running Therion |
+| a uuid that ngkarst does not know | write no link; the log says `the declared cavity … is not in ngkarst` |
+| two different cavities or more | write no link; the log says `the thconfig declares … cavities` |
+
+Without a link, the declared cavities come first in the proposals. A declaration never replaces
+your choice: a row that has a cavity or a ticked `Do not publish` box stays as it is. The line
+must have exactly this form; only the case of the words and the spaces can change. Any other
+comment line declares nothing.
+
 ## Correct a link
 
 Edit the tracking issue in the forge. `link-update` reads your edits at its next run.
@@ -111,8 +133,9 @@ project is in one count only. `Therion fails` is not an error: the project does 
 `link-init` cannot read its entrances and never links it alone.
 
 `link-update` checks a link when you write it or change it. The warning `no clue supports the link`
-says that the folder name, the export names and the entrances do not point to the cavity. It stops
-nothing, and the link may be right: check that you copied the right cavity. thkit says it once.
+says that the declaration, the folder name, the export names and the entrances do not point to the
+cavity. It stops nothing, and the link may be right: check that you copied the right cavity. thkit
+says it once.
 
 `link-update` checks the rows that changed, and the files that Git changed since the last commit
 processed. `--all` checks every row, and still reads the renames from Git. A second run without a

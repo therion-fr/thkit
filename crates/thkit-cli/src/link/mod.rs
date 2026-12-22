@@ -15,6 +15,8 @@ pub(crate) struct ProjectInfo {
     pub(crate) thconfig: String,
     /// Names of the outputs of its active exports, without extension, once each.
     pub(crate) exports: Vec<String>,
+    /// The uuids of the cavities that its comment lines declare, once each (rule L-11b).
+    pub(crate) declared: Vec<String>,
 }
 
 /// What the links ask of ngkarst. [`Client`] does it; the tests use a memory.

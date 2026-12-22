@@ -433,6 +433,64 @@ fn link_init_writes_the_issue_and_the_folder_then_link_update_has_nothing_to_do(
     );
 }
 
+/// A survey whose `thconfig` declares the cavity P9, while its folder and its export name Z1.
+const DECLARING: &[(&str, &str)] = &[
+    (
+        "zone/Z1/thconfig",
+        "# ngkarst: cavite 0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09\nsource cavite\nexport map -o z1.pdf\n",
+    ),
+    ("zone/Z1/cavite.th", "survey z1\nendsurvey\n"),
+];
+
+#[test]
+fn link_init_links_the_declared_cavity_without_entrances_nor_therion() {
+    use thkit_testkit::http::{MockServer, Reply};
+    let survey = Survey::new("link-declared", DECLARING);
+    let created = serde_json::json!({
+        "number": 7, "title": "thkit", "body": "<!-- thkit:tracking-issue v1 -->",
+        "html_url": "https://forge/o/r/issues/7", "updated_at": "t"
+    });
+    let forge = MockServer::start(vec![
+        Reply::json(200, BOT),
+        Reply::json(200, "[]"),
+        Reply::json(200, BOT),
+        Reply::json(200, "[]"),
+        Reply::json(200, BOT),
+        Reply::json(200, "[]"),
+        Reply::json(201, &created.to_string()),
+    ]);
+    // No list of entrances: the declaration decides alone.
+    let ngkarst = MockServer::start(vec![
+        Reply::json(200, CAVITIES),
+        Reply::json(200, r#"{"dossiers":[]}"#),
+        Reply::json(201, FOLDER),
+    ]);
+    let output = link(&survey, "link-init", &[], forge.url(), ngkarst.url());
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(
+            "zone/Z1/thconfig: link to Gouffre Martel P9 (0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09): \
+             declaration in the thconfig"
+        ),
+        "{stdout}"
+    );
+    let forge_requests = forge.finish();
+    let body: serde_json::Value = serde_json::from_str(&forge_requests[6].body).unwrap();
+    let issue = body["body"].as_str().unwrap();
+    assert!(
+        issue.contains("| `zone/Z1/thconfig` | 0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09 | [ ] | ok "),
+        "{issue}"
+    );
+    let ngkarst_requests = ngkarst.finish();
+    assert_eq!(ngkarst_requests.len(), 3, "{ngkarst_requests:?}");
+    assert_eq!(ngkarst_requests[2].method, "POST");
+    assert_eq!(
+        ngkarst_requests[2].target,
+        "/api/v1/cavites/0b7c2a6e-2f3d-4c1b-9a8e-5d4f3c2b1a09/dossiers"
+    );
+}
+
 #[test]
 fn a_pass_that_fails_gives_the_versions_first() {
     let survey = Survey::new("versions", SURVEY);

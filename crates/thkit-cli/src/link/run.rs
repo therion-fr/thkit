@@ -10,8 +10,10 @@ use thkit_forge::{Gitea, Language};
 use thkit_ngkarst::{Client, Position};
 use thkit_parser::paths::relative_to;
 use thkit_parser::scan_repository;
+use thkit_parser::tree::{FileKind, parse_file};
 use thkit_visit::{Corpus, Exporter, Therion};
 
+use super::clues::declarations;
 use super::engine::{Engine, Mode, Summary, UpdateOptions};
 use super::{EntranceSource, NoEntrances, ProjectInfo};
 use crate::Error;
@@ -116,9 +118,13 @@ fn run(
                     }
                 }
             }
+            // The scan read this file already: a file that cannot be read again declares nothing.
+            let declared = parse_file(&project.thconfig, FileKind::Config)
+                .map_or_default(|file| declarations(&file));
             ProjectInfo {
                 thconfig: relative_to(&project.thconfig, &root),
                 exports,
+                declared,
             }
         })
         .collect();

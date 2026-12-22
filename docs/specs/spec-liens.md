@@ -12,7 +12,7 @@ Vocabulaire :
 - **dossier** : le document de type `dossier` que l'outil crée sur la cavité d'un lien. Il est
   verrouillé et reçoit les sorties de Therion (#4) ;
 - **référence** : la référence externe du dossier (L-20) ;
-- **indice** : un fait qui désigne une cavité pour un `thconfig` (L-04 à L-06) ;
+- **indice** : un fait qui désigne une cavité pour un `thconfig` (L-04 à L-06, L-11b) ;
 - **candidat** : une cavité qu'au moins un indice désigne.
 
 ## Normalisation des noms
@@ -88,6 +88,32 @@ Vocabulaire :
   nom. Un candidat seul remplit les conditions 2 et 3 sans rival. Un code comme `A2` est un numéro
   local : le même code vu deux fois n'est pas deux indices. La cellule « Cavity » reçoit l'uuid,
   et l'outil crée le dossier (L-15).
+- **L-11b** **Déclaration.** Une ligne de commentaire du `thconfig` peut déclarer sa cavité :
+  `# ngkarst: cavite <uuid>`. Underock écrit cette ligne en tête du `thconfig` d'une topo neuve.
+  L'outil lit les commentaires du `thconfig` seul, pas ceux des fichiers qu'il inclut. Il accepte
+  des espaces avant `#`, autour de `ngkarst:` et après l'uuid. Il ignore la casse de `ngkarst:` et
+  de `cavite`. L'uuid a sa forme canonique : 32 chiffres hexadécimaux en groupes 8-4-4-4-12. Toute
+  autre ligne ne déclare rien. Deux lignes qui déclarent le même uuid font une seule déclaration.
+  La déclaration passe avant les autres indices, dans ces cas :
+
+  | Déclarations du `thconfig` | Décision |
+  |---|---|
+  | aucune | L-11 et L-12, sans changement |
+  | un uuid, cavité de ngkarst | lien vers cette cavité, quels que soient les autres indices, et création du dossier (L-15) ; l'outil ne lit pas les entrées et ne lance pas Therion |
+  | un uuid inconnu de ngkarst | aucun lien ; une proposition pour l'uuid déclaré, puis celles des autres indices |
+  | deux uuid différents ou plus | aucun lien ; une proposition par uuid déclaré, puis celles des autres indices |
+
+  Le texte de l'indice est `declaration in the thconfig`, et
+  `declaration in the thconfig, one of <n> cavities declared` quand le `thconfig` déclare `<n>`
+  cavités. La proposition d'un uuid inconnu porte le nom `not in ngkarst`. Une cavité à la fois
+  déclarée et désignée par un autre indice donne une seule proposition, avec tous ses indices.
+  Les propositions restent au plus cinq (L-12), les déclarées d'abord. Le journal dit la raison :
+  `no link: the declared cavity <uuid> is not in ngkarst`, ou
+  `no link: the thconfig declares <n> cavities: <uuid>, <uuid>`. Le dernier passage vaut `waiting`.
+  La déclaration ne change jamais la décision d'un humain (L-13) : l'outil ne décide que les lignes
+  sans cavité ni case « ne pas publier » (L-10), et une ligne liée garde sa cavité. Après la
+  correction d'une déclaration refusée, l'humain écrit la cavité dans la cellule, ou retire la
+  ligne pour que l'outil décide de nouveau.
 - **L-12** Dans tous les autres cas, l'outil écrit une proposition (S-30) par candidat, au plus
   cinq, du plus d'indices au moins d'indices, puis par nom. Il ne crée aucun dossier. Le texte
   est ` → <uuid> (<nom de la cavité>) — <indices>`. Un `thconfig` sans candidat ne reçoit pas de
@@ -144,7 +170,7 @@ Vocabulaire :
   | cellule « Cavity » vidée sur une ligne liée | supprimer le dossier, puis décider comme pour un nouveau projet |
   | `thconfig` encore dans le dépôt, mais plus un projet | garder le dossier, écrire `not a project` dans la ligne |
   | case « ne pas publier » décochée, sans cavité | rien : seul `link-init` décide de nouveau cette ligne |
-  | nouveau `thconfig` sans ligne | appliquer la décision de `link-init` à ce fichier |
+  | nouveau `thconfig` sans ligne | appliquer la décision de `link-init` à ce fichier, déclaration comprise (L-11b) |
 
 - **L-22b** Sans issue de suivi ouverte, `link-update` s'arrête avec une erreur et ne touche pas
   ngkarst : tous les projets sembleraient nouveaux, et l'outil supprimerait leurs dossiers. Il
@@ -194,12 +220,12 @@ Vocabulaire :
 
   `Therion fails` n'est pas une erreur : le code de sortie ne change pas (L-09, L-26).
 - **L-31** `link-update` contrôle un lien qu'un humain vient d'écrire ou de changer. Si aucun indice
-  (L-04 à L-06) ne désigne la cavité, il écrit `warning: no clue supports the link`, avec la raison
-  pour les entrées. L'avertissement n'arrête rien et ne change pas le code de sortie : un lien juste
-  peut n'avoir aucun indice. L'outil compare d'abord les noms. Il lance Therion seulement si les
-  noms ne s'accordent pas et si ngkarst donne la position d'une entrée de la cavité. Il ne contrôle
-  ni une ligne en règle (même avec `--all`), ni un renommage, ni un lien que l'outil a décidé
-  (L-11).
+  (L-04 à L-06, L-11b) ne désigne la cavité, il écrit `warning: no clue supports the link`, avec la
+  raison pour les entrées. L'avertissement n'arrête rien et ne change pas le code de sortie : un
+  lien juste peut n'avoir aucun indice. L'outil lit d'abord la déclaration, puis compare les noms.
+  Il lance Therion seulement si ni la déclaration ni les noms ne désignent la cavité, et si ngkarst
+  donne la position d'une entrée de la cavité. Il ne contrôle ni une ligne en règle (même avec
+  `--all`), ni un renommage, ni un lien que l'outil a décidé (L-11, L-11b).
 
 ## Sécurité
 
