@@ -14,8 +14,8 @@ The crate `thkit-parser` reads a Therion project without loss. The specification
 | `tree` | tree of a file: lines, commands, blocks, positions, bytes, encodings, diagnostics | P-05 to P-19 |
 | `typed` | role of the arguments of a typed command and of the typed options | P-12 to P-15 |
 | `occurrences` | occurrences of the names and of the paths of a file | P-21 |
-| `project` | loading of a project: files, resolved inclusions, contexts, exports, `survey`, occurrences | S-06 to S-18, P-20 to P-25 |
-| `repository` | projects of a repository and reverse graph from the files to the projects | S-16 to S-18 |
+| `project` | loading of a project: files, resolved inclusions, contexts, exports, `survey`, occurrences; reading bounded to a root | S-06 to S-18, P-20 to P-26 |
+| `repository` | projects of a repository and reverse graph from the files to the projects; scan bounded to its root | S-16 to S-18, P-26 |
 
 The tree keeps the bytes of each line: `SourceFile::write` gives the file back unchanged. The text
 of a line, its arguments and its positions follow the reading of Therion.
@@ -29,6 +29,10 @@ information (P-17):
 
 `load_project_cached` gives the resolved inclusions (`Link`) and the context of each data file
 (`FileContext`), with or without the trees (P-25).
+
+A server reads the repositories of its users: a path of a project must not lead out of its
+repository. Three functions bound the reading to a root (P-26): `read_project_within` for one
+project, `scan_repository_within` for a repository, `load_project_cached_within` for the links.
 
 ## Add a typed command
 

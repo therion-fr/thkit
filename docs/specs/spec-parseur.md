@@ -173,3 +173,6 @@ Vocabulaire :
   chemin : l'auteur du projet n'apprend pas si un fichier de la machine existe. Une inclusion qui
   sort de la racine par un lien symbolique est manquante aussi. Un `thconfig` hors de la racine
   est refusé. Un serveur qui lit les projets de ses utilisateurs donne la racine de leur dépôt.
+  `scan_repository_within` et `load_project_cached_within` suivent la même règle pour tous les
+  projets d'un dépôt. Le balayage écarte un candidat (S-16) qui est un lien symbolique vers un
+  fichier hors de la racine : ce candidat n'est ni un projet, ni un fragment.

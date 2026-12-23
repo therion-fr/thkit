@@ -45,20 +45,23 @@ orphan files: 1
 
 ## `thkit move`
 
-`thkit move <from> <to>` déplace un fichier de données (`.th`, `.th2`) et corrige chaque chemin
-qui le nomme :
+`thkit move <from> <to>` déplace un fichier de données (`.th`, `.th2`), une image ou un croquis
+`.xvi`. La commande corrige chaque chemin qui nomme le fichier :
 
 - les `input`, `source` et `import` de chaque projet qui le lit ;
+- les `-sketch`, images de `xtherion`, `bitmap` et `map-image` de chaque fichier qui le nomme ;
 - les chemins du fichier déplacé que Therion lit depuis son dossier : `input`, `-sketch`, l'image
   de `xtherion`, `bitmap`, `map-image`.
 
 Un nouveau chemin garde la forme de l'ancien : relatif au même dossier, avec `/`, sans le suffixe
-`.th` ou `.th2` si l'ancien n'en avait pas. Un chemin avec une espace s'écrit entre guillemets. Un
-chemin absolu reste absolu : il change seulement s'il nomme le fichier déplacé.
+`.th` ou `.th2` si l'ancien n'en avait pas. Un chemin avec une espace s'écrit entre guillemets, ou
+entre accolades sur une ligne de `xtherion`. Un chemin absolu reste absolu : il change seulement
+s'il nomme le fichier déplacé.
 
 La commande refuse un déplacement si :
 
 - le fichier est un fichier de configuration ;
+- aucun projet ne lit ni ne nomme le fichier ;
 - le nouveau chemin est hors du dépôt, ou existe ;
 - Therion trouverait d'abord un autre fichier sous le nouveau nom ;
 - une autre inclusion trouverait le fichier déplacé avant le fichier qu'elle trouve aujourd'hui ;

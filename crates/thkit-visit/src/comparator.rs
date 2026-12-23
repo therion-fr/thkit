@@ -229,9 +229,11 @@ pub fn compare(
         }
         copy_tree(&corpus.root, side, (&corpus.root, side), work)?;
     }
-    crate::lfs::resolve(corpus, thconfig, &[&before, &after])?;
+    // The batch first: it checks that the files still hold the bytes that it read, pointers of Git
+    // LFS included.
     plan.write_under(&after)
         .map_err(io(format!("write the batch in {}", after.display())))?;
+    crate::lfs::resolve(corpus, thconfig, &[&before, &after], Some(plan))?;
     // Therion does not create the folders of its outputs: all of them are under the root.
     let outputs: Vec<PathBuf> = corpus
         .projects

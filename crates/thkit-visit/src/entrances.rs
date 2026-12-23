@@ -92,7 +92,7 @@ impl<'a> Exporter<'a> {
             )?;
             self.copied = true;
         }
-        crate::lfs::resolve(corpus, thconfig, &[&self.copy])?;
+        crate::lfs::resolve(corpus, thconfig, &[&self.copy], None)?;
         for file in &project.files {
             if file.role == FileRole::Config {
                 self.strip_exports(&file.path)?;

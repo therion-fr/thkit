@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use thkit_parser::tree::{FileKind, SourceFile, parse};
 use thkit_parser::{
-    FileRole, Link, Project, ProjectCache, ReadError, ScanError, load_project_cached,
-    scan_repository,
+    Bounds, FileRole, Link, Project, ProjectCache, ReadError, Repository, ScanError,
+    load_project_cached, load_project_cached_within, scan_repository, scan_repository_within,
 };
 
 /// Error of the loading of a corpus, or of the reading of one of its files.
@@ -55,6 +55,8 @@ pub struct Corpus {
     pub files: Vec<CorpusFile>,
     /// The inclusions resolved by every project, each once.
     pub links: Vec<Link>,
+    /// The root that bounds the reading, if any (rule P-26 of `docs/specs/spec-parseur.md`).
+    bounds: Option<Bounds>,
     contexts: HashMap<PathBuf, Vec<String>>,
     index: HashMap<PathBuf, usize>,
 }
@@ -66,12 +68,21 @@ impl Corpus {
     ///
     /// [`CorpusError::Read`] if a `thconfig` cannot be read.
     pub fn load(root: &Path, thconfigs: &[PathBuf]) -> Result<Self, CorpusError> {
+        Self::load_bounded(root, thconfigs, None)
+    }
+
+    fn load_bounded(
+        root: &Path,
+        thconfigs: &[PathBuf],
+        bounds: Option<Bounds>,
+    ) -> Result<Self, CorpusError> {
         let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
         let mut corpus = Self {
             root: thkit_parser::paths::normalize(&root),
             projects: Vec::new(),
             files: Vec::new(),
             links: Vec::new(),
+            bounds,
             contexts: HashMap::new(),
             index: HashMap::new(),
         };
@@ -79,7 +90,10 @@ impl Corpus {
         // The links kept, by their hash: each link once, without a copy.
         let mut by_hash: HashMap<u64, Vec<usize>> = HashMap::new();
         for thconfig in thconfigs {
-            let loaded = load_project_cached(thconfig, &mut cache, false)?;
+            let loaded = match &corpus.bounds {
+                Some(bounds) => load_project_cached_within(thconfig, &mut cache, false, bounds)?,
+                None => load_project_cached(thconfig, &mut cache, false)?,
+            };
             for file in &loaded.project.files {
                 let kind = match file.role {
                     FileRole::Config => FileKind::Config,
@@ -122,12 +136,29 @@ impl Corpus {
     /// `thconfig` cannot be read.
     pub fn from_repository(root: &Path, exclude: &[PathBuf]) -> Result<Self, CorpusError> {
         let repository = scan_repository(root, exclude)?;
-        let thconfigs: Vec<PathBuf> = repository
-            .projects
-            .iter()
-            .map(|project| project.thconfig.clone())
-            .collect();
-        Self::load(&repository.root, &thconfigs)
+        Self::load_bounded(&repository.root, &thconfigs(&repository), None)
+    }
+
+    /// [`Corpus::from_repository`], bounded to the files inside `root` (rule P-26 of
+    /// `docs/specs/spec-parseur.md`): the corpus holds no file outside `root`, and nothing tells
+    /// whether such a file exists. A server that reads the repositories of its users calls this
+    /// function.
+    ///
+    /// # Errors
+    ///
+    /// See [`Corpus::from_repository`]; also if `root` cannot be read.
+    pub fn from_repository_within(root: &Path, exclude: &[PathBuf]) -> Result<Self, CorpusError> {
+        let repository = scan_repository_within(root, exclude)?;
+        let bounds = Bounds::new(&repository.root)?;
+        Self::load_bounded(&repository.root, &thconfigs(&repository), Some(bounds))
+    }
+
+    /// Whether `path` is a file that the corpus may name: inside the root if the corpus is
+    /// bounded, without a test of a path outside.
+    pub(crate) fn is_file(&self, path: &Path) -> bool {
+        self.bounds
+            .as_ref()
+            .map_or_else(|| path.is_file(), |bounds| bounds.holds_file(path))
     }
 
     /// The file of the corpus at `path`.
@@ -177,4 +208,12 @@ impl Corpus {
             .display()
             .to_string()
     }
+}
+
+fn thconfigs(repository: &Repository) -> Vec<PathBuf> {
+    repository
+        .projects
+        .iter()
+        .map(|project| project.thconfig.clone())
+        .collect()
 }

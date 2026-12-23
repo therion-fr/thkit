@@ -231,3 +231,225 @@ fn refuses_a_move_that_a_missing_inclusion_would_find() {
          the moved file"
     );
 }
+
+/// Two drawings that name the same image, one in ISO 8859-1 with CRLF line ends, and a sketch.
+fn drawings() -> TempTree {
+    TempTree::new(
+        "relocate-image",
+        &[
+            ("thconfig", b"source c.th\n"),
+            (
+                "c.th",
+                b"survey c\n  input plan.th2\n  input sub/coupe.th2\n  import old.3d\nendsurvey\n",
+            ),
+            (
+                "plan.th2",
+                b"encoding iso8859-1\r\n\
+                  ##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} {img/my sc\xe0n.png} 0 {}\r\n\
+                  # \xe9t\xe9\r\n\
+                  scrap s1 -sketch \"img/my sc\xe0n.png\" 0 0 -title \"\xe9t\xe9\"\r\nendscrap\r\n",
+            ),
+            (
+                "sub/coupe.th2",
+                "encoding utf-8\n\
+                 ##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} {../img/my scàn.png} 0 {}\n\
+                 ##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} c.xvi 0 {}\n\
+                 scrap s2 -sketch other.png 0 0\nendscrap\n"
+                    .as_bytes(),
+            ),
+            ("img/my scàn.png", b"\x89PNG\r\n\x1a\n\x00\xff"),
+            ("sub/c.xvi", b"set XVIgrids {1 m}\n"),
+            ("old.3d", b"model"),
+            ("unnamed.png", b""),
+        ],
+    )
+}
+
+#[test]
+fn moves_an_image_that_two_drawings_name() {
+    let tree = drawings();
+    let before = tree.read_bytes("plan.th2");
+    let corpus = Corpus::from_repository_within(tree.root(), &[]).unwrap();
+    let plan = move_file(&corpus, "img/my scàn.png".as_ref(), "sub/né 2.png".as_ref())
+        .unwrap()
+        .plan(&corpus)
+        .unwrap();
+    assert_eq!(
+        plan.report(),
+        "move img/my scàn.png -> sub/né 2.png\n\
+         plan.th2:2\n  \
+         - ##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} {img/my scàn.png} 0 {}\n  \
+         + ##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} {sub/né 2.png} 0 {}\n\
+         plan.th2:4\n  \
+         - scrap s1 -sketch \"img/my scàn.png\" 0 0 -title \"été\"\n  \
+         + scrap s1 -sketch \"sub/né 2.png\" 0 0 -title \"été\"\n\
+         sub/coupe.th2:2\n  \
+         - ##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} {../img/my scàn.png} 0 {}\n  \
+         + ##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} {né 2.png} 0 {}\n"
+    );
+    // The dry run writes nothing.
+    assert_eq!(tree.read_bytes("plan.th2"), before);
+    plan.write().unwrap();
+    assert_eq!(
+        tree.read_bytes("plan.th2"),
+        b"encoding iso8859-1\r\n\
+          ##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} {sub/n\xe9 2.png} 0 {}\r\n\
+          # \xe9t\xe9\r\n\
+          scrap s1 -sketch \"sub/n\xe9 2.png\" 0 0 -title \"\xe9t\xe9\"\r\nendscrap\r\n"
+    );
+    assert_eq!(
+        tree.read_bytes("sub/né 2.png"),
+        b"\x89PNG\r\n\x1a\n\x00\xff"
+    );
+    assert!(!tree.path("img/my scàn.png").exists());
+
+    // Back to its first place: every file has its first bytes again.
+    let corpus = Corpus::from_repository_within(tree.root(), &[]).unwrap();
+    move_file(&corpus, "sub/né 2.png".as_ref(), "img/my scàn.png".as_ref())
+        .unwrap()
+        .plan(&corpus)
+        .unwrap()
+        .write()
+        .unwrap();
+    assert_eq!(tree.read_bytes("plan.th2"), before);
+}
+
+#[test]
+fn moves_a_sketch_and_an_import() {
+    let tree = drawings();
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let report = |from: &str, to: &str| {
+        move_file(&corpus, from.as_ref(), to.as_ref())
+            .unwrap()
+            .plan(&corpus)
+            .unwrap()
+            .report()
+    };
+    // A name without a blank stays without braces.
+    assert_eq!(
+        report("sub/c.xvi", "xvi/c.xvi"),
+        "move sub/c.xvi -> xvi/c.xvi\n\
+         sub/coupe.th2:3\n  \
+         - ##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} c.xvi 0 {}\n  \
+         + ##XTHERION## xth_me_image_insert {1 1 1.0} {2 0} ../xvi/c.xvi 0 {}\n"
+    );
+    assert_eq!(
+        report("old.3d", "sub/old.3d"),
+        "move old.3d -> sub/old.3d\n\
+         c.th:4\n  -   import old.3d\n  +   import sub/old.3d\n"
+    );
+}
+
+#[test]
+fn refuses_to_move_a_file_that_nothing_names_or_that_is_absent() {
+    let tree = drawings();
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let error = |from: &str, to: &str| match move_file(&corpus, from.as_ref(), to.as_ref()) {
+        Ok(batch) => batch.plan(&corpus).unwrap_err().to_string(),
+        Err(error) => error.to_string(),
+    };
+    assert_eq!(
+        error("unnamed.png", "a.png"),
+        "cannot move unnamed.png to a.png: no project reads or names the file"
+    );
+    assert_eq!(
+        error("sub/other.png", "a.png"),
+        "cannot move sub/other.png to a.png: the file does not exist"
+    );
+    assert_eq!(
+        error("sub/c.xvi", "old.3d"),
+        "cannot move sub/c.xvi to old.3d: the new path exists"
+    );
+    assert_eq!(
+        error("sub/c.xvi", "../c.xvi"),
+        format!(
+            "cannot move sub/c.xvi to {}: the new path lies outside the repository",
+            tree.root().parent().unwrap().join("c.xvi").display()
+        )
+    );
+    assert_eq!(
+        error("sub/c.xvi", "a{.xvi"),
+        "XTherion cannot read `../a{.xvi`"
+    );
+    // A line break in a name would add a command to the files that name it.
+    assert!(error("sub/c.xvi", "a\nsource b").ends_with("the new path holds a control character"));
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_to_move_an_image_through_a_link() {
+    let tree = drawings();
+    let outer = TempTree::new("relocate-image-outside", &[("other.png", b"secret")]);
+    std::os::unix::fs::symlink(outer.path("other.png"), tree.path("sub/other.png")).unwrap();
+    let corpus = Corpus::from_repository_within(tree.root(), &[]).unwrap();
+    let error = move_file(&corpus, "sub/other.png".as_ref(), "a.png".as_ref())
+        .unwrap()
+        .plan(&corpus)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "sub/other.png lies outside the repository: thkit does not change it"
+    );
+}
+
+/// A drawing moved into the folder of its image, and an image that a layout and a surface name.
+#[test]
+fn fixes_the_image_paths_of_every_kind() {
+    let tree = TempTree::new(
+        "relocate-image-kinds",
+        &[
+            (
+                "a/thconfig",
+                b"source c.th\nlayout l\n  map-image 0 0 nw ../m.png\nendlayout\n",
+            ),
+            (
+                "a/c.th",
+                b"surface\n  bitmap ../m.png [0 0 0 0 1 1 1 1]\nendsurface\n",
+            ),
+            ("m.png", b""),
+        ],
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let plan = move_file(&corpus, "m.png".as_ref(), "a/my m.png".as_ref())
+        .unwrap()
+        .plan(&corpus)
+        .unwrap();
+    assert_eq!(
+        plan.report(),
+        "move m.png -> a/my m.png\n\
+         a/c.th:2\n  -   bitmap ../m.png [0 0 0 0 1 1 1 1]\n  \
+         +   bitmap \"my m.png\" [0 0 0 0 1 1 1 1]\n\
+         a/thconfig:3\n  -   map-image 0 0 nw ../m.png\n  +   map-image 0 0 nw \"my m.png\"\n"
+    );
+}
+
+/// The new name of a move can lead outside the root from another folder of the search path. A
+/// bounded move does not test that path: the refusal would tell that a file exists there.
+#[test]
+fn a_bounded_move_does_not_test_a_path_outside() {
+    let tree = TempTree::new(
+        "relocate-within",
+        &[
+            ("p/r/thconfig", b"input a/b/l.thc\n"),
+            // Therion searches `d/c.th` from `p/r`, then from `p/r/a/b`.
+            ("p/r/a/b/l.thc", b"source d/c.th\n"),
+            ("p/r/a/b/d/c.th", b"survey c\nendsurvey\n"),
+            ("x.th", b"outside\n"),
+        ],
+    );
+    let root = tree.path("p/r");
+    let report = |corpus: &Corpus| {
+        move_file(corpus, "a/b/d/c.th".as_ref(), "x.th".as_ref())
+            .map_err(|error| error.to_string())
+            .and_then(|batch| batch.plan(corpus).map_err(|error| error.to_string()))
+            .map(|plan| plan.report())
+    };
+    let bounded = Corpus::from_repository_within(&root, &[]).unwrap();
+    assert_eq!(
+        report(&bounded).unwrap(),
+        "move a/b/d/c.th -> x.th\n\
+         a/b/l.thc:1\n  - source d/c.th\n  + source ../../x.th\n"
+    );
+    let free = Corpus::from_repository(&root, &[]).unwrap();
+    assert!(report(&free).unwrap_err().ends_with("x.th first"));
+}

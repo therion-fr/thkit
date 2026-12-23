@@ -68,7 +68,7 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
-    /// Move or rename a data file, and fix every path that names it.
+    /// Move or rename a data file, an image or a sketch, and fix every path that names it.
     Move {
         /// The file.
         from: PathBuf,

@@ -12,11 +12,11 @@ use std::process::{Command, Stdio};
 
 use thkit_parser::FileRole;
 use thkit_parser::paths::normalize;
-use thkit_parser::tree::Typed;
-use thkit_parser::typed::TypedOption;
 
 use crate::comparator::{CompareError, io};
 use crate::corpus::Corpus;
+use crate::edit::Plan;
+use crate::references::image_args;
 
 /// First line of a pointer, without its line end.
 const HEADER: &[u8] = b"version https://git-lfs.github.com/spec/v1";
@@ -77,19 +77,8 @@ pub(crate) fn inputs(corpus: &Corpus, thconfig: &Path) -> Vec<(PathBuf, bool)> {
             };
             let folder = file.path.parent().unwrap_or(&corpus.root);
             for (_, command) in tree.commands() {
-                let mut indexes = Vec::new();
-                if let Typed::Bitmap { path } | Typed::MapImage { path } = command.typed {
-                    indexes.push(path);
-                }
-                for option in &command.options {
-                    if let TypedOption::Sketch { path } = option {
-                        indexes.push(*path);
-                    }
-                }
-                for index in indexes {
-                    if let Some(arg) = command.arg(index) {
-                        add(normalize(&folder.join(&arg.text)), false);
-                    }
+                for (_, arg) in image_args(command) {
+                    add(normalize(&folder.join(&arg.text)), false);
                 }
             }
         }
@@ -100,7 +89,8 @@ pub(crate) fn inputs(corpus: &Corpus, thconfig: &Path) -> Vec<(PathBuf, bool)> {
 /// Replaces, in each copy of `copies`, the Git LFS pointers that the compilation of `thconfig`
 /// reads by their files (rule P-33). `git lfs smudge` runs in the repository: it reads the
 /// object from the local store, or downloads it from the remote of the repository. The
-/// repository itself does not change.
+/// repository itself does not change. `plan` is the batch already written in some of the copies: a
+/// pointer that it moves is replaced at its new path.
 ///
 /// # Errors
 ///
@@ -111,11 +101,17 @@ pub(crate) fn resolve(
     corpus: &Corpus,
     thconfig: &Path,
     copies: &[&Path],
+    plan: Option<&Plan>,
 ) -> Result<(), CompareError> {
     for (path, source) in inputs(corpus, thconfig) {
         let Ok(relative) = path.strip_prefix(&corpus.root) else {
             continue;
         };
+        let moved = plan
+            .into_iter()
+            .flat_map(|plan| &plan.files)
+            .find(|file| file.from == path)
+            .and_then(|file| file.to.strip_prefix(&corpus.root).ok());
         if source {
             if is_pointer(&path) {
                 return Err(CompareError::LfsSource(corpus.shown(&path)));
@@ -123,8 +119,11 @@ pub(crate) fn resolve(
             continue;
         }
         let mut content: Option<Vec<u8>> = None;
-        for copy in copies {
-            let target = copy.join(relative);
+        for target in copies.iter().flat_map(|copy| {
+            std::iter::once(relative)
+                .chain(moved)
+                .map(|place| copy.join(place))
+        }) {
             if !is_pointer(&target) {
                 continue;
             }
@@ -323,7 +322,7 @@ mod tests {
         );
         let corpus = Corpus::load(tree.root(), &[tree.path("a/thconfig")]).unwrap();
         // The background image is a pointer, and nobody asks for it.
-        resolve(&corpus, &tree.path("a/thconfig"), &[tree.root()]).unwrap();
+        resolve(&corpus, &tree.path("a/thconfig"), &[tree.root()], None).unwrap();
         assert_eq!(std::fs::read(tree.path("a/scan.png")).unwrap(), POINTER);
     }
 
@@ -333,7 +332,7 @@ mod tests {
         // `git lfs` is not installed. Both give the same error.
         let tree = tree("lfs-fail", &[("a/sketch.png", POINTER)]);
         let corpus = Corpus::load(tree.root(), &[tree.path("a/thconfig")]).unwrap();
-        let error = resolve(&corpus, &tree.path("a/thconfig"), &[tree.root()]).unwrap_err();
+        let error = resolve(&corpus, &tree.path("a/thconfig"), &[tree.root()], None).unwrap_err();
         assert!(
             matches!(&error, CompareError::Lfs { file, .. } if file == "a/sketch.png"),
             "{error}"
@@ -353,7 +352,7 @@ mod tests {
             &[("a/thconfig", b"source c.th\n"), ("a/c.th", POINTER)],
         );
         let corpus = Corpus::load(tree.root(), &[tree.path("a/thconfig")]).unwrap();
-        let error = resolve(&corpus, &tree.path("a/thconfig"), &[tree.root()]).unwrap_err();
+        let error = resolve(&corpus, &tree.path("a/thconfig"), &[tree.root()], None).unwrap_err();
         assert!(
             matches!(&error, CompareError::LfsSource(file) if file == "a/c.th"),
             "{error}"
@@ -404,8 +403,19 @@ mod tests {
         let copy = TempTree::new("lfs-copy", &[]);
         let target = copy.root().join("c");
         crate::comparator::copy_tree(&work, &target, (&work, &target), copy.root()).unwrap();
-        resolve(&corpus, &work.join("a/thconfig"), &[&target]).unwrap();
+        resolve(&corpus, &work.join("a/thconfig"), &[&target], None).unwrap();
         assert_eq!(std::fs::read(target.join("a/sketch.png")).unwrap(), image);
+        // A batch that moves the pointer: the file goes to its new path.
+        let plan = crate::move_file(&corpus, "a/sketch.png".as_ref(), "img/s.png".as_ref())
+            .unwrap()
+            .plan(&corpus)
+            .unwrap();
+        let after = copy.root().join("after");
+        crate::comparator::copy_tree(&work, &after, (&work, &after), copy.root()).unwrap();
+        plan.write_under(&after).unwrap();
+        resolve(&corpus, &work.join("a/thconfig"), &[&after], Some(&plan)).unwrap();
+        assert_eq!(std::fs::read(after.join("img/s.png")).unwrap(), image);
+        assert!(!after.join("a/sketch.png").exists());
         // The repository keeps its pointer.
         assert!(is_pointer(&work.join("a/sketch.png")));
     }

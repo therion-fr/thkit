@@ -176,7 +176,7 @@ pub enum ReadError {
         /// Error of the file system.
         source: std::io::Error,
     },
-    /// The `thconfig` is not inside the root of [`read_project_within`].
+    /// The `thconfig` is not inside the root that bounds the reading ([`Bounds`]).
     #[error("{} is outside {}", path.display(), root.display())]
     Outside {
         /// Path of the `thconfig`.
@@ -207,31 +207,24 @@ pub fn read_project(thconfig: &Path) -> Result<Project, ReadError> {
 /// the `thconfig` cannot be read.
 pub fn read_project_within(thconfig: &Path, root: &Path) -> Result<Project, ReadError> {
     let bounds = Bounds::new(root)?;
-    let normalized = normalize(thconfig);
-    if !bounds.contains(&normalized)? {
-        return Err(ReadError::Outside {
-            path: normalized,
-            root: root.to_path_buf(),
-        });
-    }
-    load_within(
-        thconfig,
-        &mut ProjectCache::default(),
-        Keep::Project,
-        Some(bounds),
-    )
-    .map(|loaded| loaded.project)
+    read_project_cached_within(thconfig, &mut ProjectCache::default(), Some(&bounds))
 }
 
-/// The root that bounds the reading of a project: as written, and with its symbolic links
-/// resolved.
-struct Bounds {
+/// The root that bounds the reading of a project (rule P-26): as written, and with its symbolic
+/// links resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bounds {
     written: PathBuf,
     canonical: PathBuf,
 }
 
 impl Bounds {
-    fn new(root: &Path) -> Result<Self, ReadError> {
+    /// The bounds of the folder `root`.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::Io`] if `root` cannot be read.
+    pub fn new(root: &Path) -> Result<Self, ReadError> {
         let canonical = std::fs::canonicalize(root).map_err(|source| ReadError::Io {
             path: root.to_path_buf(),
             source,
@@ -242,10 +235,23 @@ impl Bounds {
         })
     }
 
+    /// Refuses a `thconfig` that is not inside the root.
+    fn check_thconfig(&self, thconfig: &Path) -> Result<(), ReadError> {
+        let path = normalize(thconfig);
+        if self.contains(&path)? {
+            return Ok(());
+        }
+        Err(ReadError::Outside {
+            path,
+            root: self.written.clone(),
+        })
+    }
+
     /// Whether `path` is inside the root as written, both made absolute against the working
     /// folder: no file system access. A relative root (`.`) or a relative path compares the same
     /// way as an absolute one.
-    fn holds(&self, path: &Path) -> bool {
+    #[must_use]
+    pub fn holds(&self, path: &Path) -> bool {
         absolute(path).starts_with(&self.written)
     }
 
@@ -261,9 +267,12 @@ impl Bounds {
         Ok(canonical.starts_with(&self.canonical))
     }
 
-    /// Whether `path`, inside the root as written, is a file whose target stays inside the root.
-    fn holds_file(&self, path: &Path) -> bool {
-        path.is_file()
+    /// Whether `path` is a file inside the root, symbolic links resolved. A path outside the root
+    /// as written is refused without any access to the file system.
+    #[must_use]
+    pub fn holds_file(&self, path: &Path) -> bool {
+        self.holds(path)
+            && path.is_file()
             && std::fs::canonicalize(path)
                 .is_ok_and(|canonical| canonical.starts_with(&self.canonical))
     }
@@ -284,7 +293,16 @@ pub fn read_project_cached(
     thconfig: &Path,
     cache: &mut ProjectCache,
 ) -> Result<Project, ReadError> {
-    load(thconfig, cache, Keep::Project).map(|loaded| loaded.project)
+    read_project_cached_within(thconfig, cache, None)
+}
+
+/// [`read_project_cached`], bounded to a root if there is one.
+pub(crate) fn read_project_cached_within(
+    thconfig: &Path,
+    cache: &mut ProjectCache,
+    bounds: Option<&Bounds>,
+) -> Result<Project, ReadError> {
+    load_within(thconfig, cache, Keep::Project, bounds).map(|loaded| loaded.project)
 }
 
 /// Loads the project of a `thconfig`, with the tree of each configuration and data file that it
@@ -294,7 +312,7 @@ pub fn read_project_cached(
 ///
 /// See [`read_project`].
 pub fn load_project(thconfig: &Path) -> Result<LoadedProject, ReadError> {
-    load(thconfig, &mut ProjectCache::default(), Keep::Trees)
+    load_within(thconfig, &mut ProjectCache::default(), Keep::Trees, None)
 }
 
 /// [`load_project`], with a cache shared by several projects. With `trees`, the trees hold only
@@ -311,7 +329,23 @@ pub fn load_project_cached(
     trees: bool,
 ) -> Result<LoadedProject, ReadError> {
     let keep = if trees { Keep::Trees } else { Keep::Links };
-    load(thconfig, cache, keep)
+    load_within(thconfig, cache, keep, None)
+}
+
+/// [`load_project_cached`], bounded to a root as [`read_project_within`] is (rule P-26). The
+/// bounds serve every project of a repository. A cache belongs to one root.
+///
+/// # Errors
+///
+/// See [`read_project_within`].
+pub fn load_project_cached_within(
+    thconfig: &Path,
+    cache: &mut ProjectCache,
+    trees: bool,
+    bounds: &Bounds,
+) -> Result<LoadedProject, ReadError> {
+    let keep = if trees { Keep::Trees } else { Keep::Links };
+    load_within(thconfig, cache, keep, Some(bounds))
 }
 
 /// What the loading of a project keeps of each data file, for the next projects that read it.
@@ -414,16 +448,15 @@ enum Keep {
     Trees,
 }
 
-fn load(thconfig: &Path, cache: &mut ProjectCache, keep: Keep) -> Result<LoadedProject, ReadError> {
-    load_within(thconfig, cache, keep, None)
-}
-
 fn load_within(
     thconfig: &Path,
     cache: &mut ProjectCache,
     keep: Keep,
-    bounds: Option<Bounds>,
+    bounds: Option<&Bounds>,
 ) -> Result<LoadedProject, ReadError> {
+    if let Some(bounds) = bounds {
+        bounds.check_thconfig(thconfig)?;
+    }
     let thconfig = normalize(thconfig);
     let bytes = std::fs::read(&thconfig).map_err(|source| ReadError::Io {
         path: thconfig.clone(),
@@ -539,7 +572,7 @@ struct Loader<'c> {
     keep_links: bool,
     base: PathBuf,
     /// The root that bounds the reading, if any (rule P-26).
-    bounds: Option<Bounds>,
+    bounds: Option<&'c Bounds>,
     project: Project,
     seen: HashSet<(PathBuf, FileRole)>,
     sources: Vec<Source>,
@@ -556,7 +589,6 @@ impl Loader<'_> {
     /// Whether `path` is a file that the loader may read: inside the root, if there is one.
     fn is_file(&self, path: &Path) -> bool {
         self.bounds
-            .as_ref()
             .map_or_else(|| path.is_file(), |bounds| bounds.holds_file(path))
     }
 
@@ -975,11 +1007,7 @@ impl Loader<'_> {
                 let candidate = normalize(&folder.join(format!("{name}{suffix}")));
                 // Outside the root, the loader does not even test the path: whether a file of
                 // the machine exists stays unknown to the author of the project.
-                if self
-                    .bounds
-                    .as_ref()
-                    .is_some_and(|bounds| !bounds.holds(&candidate))
-                {
+                if self.bounds.is_some_and(|bounds| !bounds.holds(&candidate)) {
                     outside = true;
                     continue;
                 }

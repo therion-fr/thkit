@@ -8,10 +8,11 @@ sorties de Therion avant et après. La spécification est `docs/specs/spec-visit
 
 | Module | Rôle | Règles |
 |---|---|---|
-| `corpus` | projets chargés ensemble, liste des fichiers, inclusions résolues, contextes | V-01, V-02 |
+| `corpus` | projets chargés ensemble, liste des fichiers, inclusions résolues, contextes ; chargement borné à la racine | V-01, V-02 |
 | `visit` | trait `Visitor`, parcours par fichier et par arbre des `survey` | V-03 à V-05 |
 | `edit` | modifications, lot, recouvrements, mode à blanc, écriture | V-06 à V-13 |
-| `relocate` | déplacer ou renommer un fichier | V-14 à V-17 |
+| `references` | chemins que le corpus nomme, avec leur ligne et leur cible | V-28 |
+| `relocate` | déplacer ou renommer un fichier, une image ou un croquis | V-14 à V-17 |
 | `rename` | renommer un `survey` | V-18 à V-20 |
 | `comparator` | Therion avant et après un lot | V-21 à V-24 |
 | `inventory`, `check` | les deux visiteurs d'exemple de `thkit inspect` | V-25 à V-27 |
@@ -70,6 +71,45 @@ commande et de chaque argument (`Command::name_span`, `Arg::span`), sauf quand u
 lignes les coupe : la modification est alors refusée. Le texte nouveau s'encode avec l'encodage
 de sa ligne. Deux modifications qui se recouvrent font refuser tout le lot, avec un message qui
 cite les deux.
+
+## Les références
+
+`references` liste chaque chemin que les fichiers du corpus nomment : inclusions, images et
+croquis. Un éditeur s'en sert pour montrer les lignes qui nomment un fichier, et les chemins qui ne
+mènent nulle part.
+
+1. Charger le corpus avec `Corpus::from_repository_within` : il ne lit aucun fichier hors du
+   dépôt.
+2. Pour trouver les lignes qui nomment un fichier, garder les références qui ont cette `target`.
+3. Pour trouver les chemins sans fichier, garder les références dont `present` est faux.
+4. Pour montrer les lignes corrigées avant un déplacement, appeler `move_file`, puis
+   `Batch::plan`. Rien n'est écrit.
+
+```rust
+use std::path::Path;
+use thkit_visit::{Corpus, Plan, Reference, TransformError, move_file, references};
+
+/// The lines that name `file`, an absolute path, and the paths without a file.
+fn usages(corpus: &Corpus, file: &Path) -> Result<[Vec<Reference>; 2], thkit_visit::CorpusError> {
+    let all = references(corpus)?;
+    let naming = all
+        .iter()
+        .filter(|one| one.target == file)
+        .cloned()
+        .collect();
+    let absent = all.into_iter().filter(|one| !one.present).collect();
+    Ok([naming, absent])
+}
+
+/// The lines that a move would rewrite: `PlannedFile::lines` of each file of the plan.
+fn preview(corpus: &Corpus, from: &Path, to: &Path) -> Result<Plan, TransformError> {
+    Ok(move_file(corpus, from, to)?.plan(corpus)?)
+}
+```
+
+La ligne et le texte d'une `Reference` sont ceux de la `ChangedLine` du plan : les deux listes se
+joignent par le fichier et la ligne. Le plan contient aussi les lignes du fichier déplacé dont les
+propres chemins changent. Un serveur qui écrit lui-même les fichiers prend `PlannedFile::bytes`.
 
 ## Les essais locaux du comparateur
 

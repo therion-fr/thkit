@@ -5,6 +5,7 @@
 //! - [`inventory`]: the inventory of surveys, scraps and maps.
 //! - [`check`]: inclusions not found and orphan files.
 //! - [`edit`]: edits and moves, applied together, with a dry run.
+//! - [`mod@references`]: every path that the projects read, with its line and its target.
 //! - [`relocate`]: move or rename a file, with the paths that name it.
 //! - [`rename`]: rename a survey, with the references that go through it.
 //! - [`comparator`]: compile a project with Therion before and after a batch, and compare.
@@ -48,6 +49,7 @@ pub mod failure;
 pub mod inventory;
 pub mod lfs;
 pub mod model;
+pub mod references;
 pub mod relocate;
 pub mod rename;
 pub mod visit;
@@ -61,6 +63,7 @@ pub use entrances::{Exporter, ProjectEntrance};
 pub use failure::{MetaPostErrors, failure_log, metapost_errors, summary_line};
 pub use inventory::{Counts, Inventory, Object, ObjectKind};
 pub use model::{HeaderError, ModelHeader, read_model_header};
+pub use references::{Reference, references};
 pub use relocate::{TransformError, move_file};
 pub use rename::{rename_survey, rename_survey_names};
 pub use visit::{Context, Visitor, walk_file, walk_files, walk_surveys};

@@ -8,10 +8,11 @@ outputs of Therion before and after. The specification is `docs/specs/spec-visit
 
 | Module | Role | Rules |
 |---|---|---|
-| `corpus` | projects loaded together, list of the files, resolved inclusions, contexts | V-01, V-02 |
+| `corpus` | projects loaded together, list of the files, resolved inclusions, contexts; loading bounded to the root | V-01, V-02 |
 | `visit` | trait `Visitor`, walk by file and by tree of the `survey` | V-03 to V-05 |
 | `edit` | edits, batch, overlaps, dry run, write | V-06 to V-13 |
-| `relocate` | move or rename a file | V-14 to V-17 |
+| `references` | paths that the corpus names, with their line and their target | V-28 |
+| `relocate` | move or rename a file, an image or a sketch | V-14 to V-17 |
 | `rename` | rename a `survey` | V-18 to V-20 |
 | `comparator` | Therion before and after a batch | V-21 to V-24 |
 | `inventory`, `check` | the two sample visitors of `thkit inspect` | V-25 to V-27 |
@@ -69,6 +70,43 @@ An edit replaces a range of bytes of a file. The parser gives the range of each 
 each argument (`Command::name_span`, `Arg::span`), except when a line join cuts them: the edit is
 then refused. The new text is encoded with the encoding of its line. Two edits that overlap make
 the whole batch refused, with a message that names both.
+
+## The references
+
+`references` lists each path that the files of the corpus name: inclusions, images and sketches.
+An editor uses it to show the lines that name a file, and the paths that lead nowhere.
+
+1. Load the corpus with `Corpus::from_repository_within`: it reads no file outside the repository.
+2. To find the lines that name a file, keep the references with this `target`.
+3. To find the paths without a file, keep the references whose `present` is false.
+4. To show the lines corrected before a move, call `move_file`, then `Batch::plan`. Nothing is
+   written.
+
+```rust
+use std::path::Path;
+use thkit_visit::{Corpus, Plan, Reference, TransformError, move_file, references};
+
+/// The lines that name `file`, an absolute path, and the paths without a file.
+fn usages(corpus: &Corpus, file: &Path) -> Result<[Vec<Reference>; 2], thkit_visit::CorpusError> {
+    let all = references(corpus)?;
+    let naming = all
+        .iter()
+        .filter(|one| one.target == file)
+        .cloned()
+        .collect();
+    let absent = all.into_iter().filter(|one| !one.present).collect();
+    Ok([naming, absent])
+}
+
+/// The lines that a move would rewrite: `PlannedFile::lines` of each file of the plan.
+fn preview(corpus: &Corpus, from: &Path, to: &Path) -> Result<Plan, TransformError> {
+    Ok(move_file(corpus, from, to)?.plan(corpus)?)
+}
+```
+
+The line and the text of a `Reference` are those of the `ChangedLine` of the plan: the two lists
+join on the file and the line. The plan also holds the lines of the moved file whose own paths
+change. A server that writes the files itself takes `PlannedFile::bytes`.
 
 ## The local trials of the comparator
 

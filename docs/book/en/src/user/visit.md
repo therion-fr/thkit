@@ -44,19 +44,23 @@ orphan files: 1
 
 ## `thkit move`
 
-`thkit move <from> <to>` moves a data file (`.th`, `.th2`) and fixes every path that names it:
+`thkit move <from> <to>` moves a data file (`.th`, `.th2`), an image or a `.xvi` sketch. It fixes
+every path that names the file:
 
 - the `input`, `source` and `import` of every project that reads it;
+- the `-sketch`, the image of `xtherion`, `bitmap` and `map-image` of every file that names it;
 - the paths in the moved file that Therion reads from its folder: `input`, `-sketch`, the image
   of `xtherion`, `bitmap`, `map-image`.
 
 A new path keeps the form of the old one: relative to the same folder, with `/`, without the
-`.th` or `.th2` suffix if the old one had none. A path with a blank is written in quotes. An
-absolute path stays absolute: it changes only if it names the moved file.
+`.th` or `.th2` suffix if the old one had none. A path with a blank is written in quotes, or
+in braces on a line of `xtherion`. An absolute path stays absolute: it changes only if it names
+the moved file.
 
 The command refuses a move if:
 
 - the file is a configuration file;
+- no project reads or names the file;
 - the new path is outside the repository, or exists;
 - Therion would find another file first under the new name;
 - another inclusion would find the moved file before the file that it finds today;

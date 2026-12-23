@@ -21,13 +21,13 @@ pub mod typed;
 pub use export::{Export, ExportKind};
 pub use occurrences::{Occurrence, OccurrenceKind};
 pub use project::{
-    Diagnostic, FileContext, FileRole, Link, LoadedProject, MissingInclude, Project, ProjectCache,
-    ProjectFile, ReadError, SurveyNode, load_project, load_project_cached, read_project,
-    read_project_cached, read_project_within,
+    Bounds, Diagnostic, FileContext, FileRole, Link, LoadedProject, MissingInclude, Project,
+    ProjectCache, ProjectFile, ReadError, SurveyNode, load_project, load_project_cached,
+    load_project_cached_within, read_project, read_project_cached, read_project_within,
 };
 pub use repository::{
     Repository, ReverseGraph, ScanError, declares_a_source, is_backup_name, is_thconfig_name,
-    scan_repository,
+    scan_repository, scan_repository_within,
 };
 
 /// Version of Therion whose syntax the parser follows.

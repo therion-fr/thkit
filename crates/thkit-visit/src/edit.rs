@@ -31,6 +31,9 @@ pub struct Move {
     pub from: PathBuf,
     /// Its new path.
     pub to: PathBuf,
+    /// `true` for a file that the corpus names but does not parse, such as an image: it moves with
+    /// its bytes unchanged. `false` for a configuration or data file of the corpus.
+    pub named: bool,
 }
 
 /// Error of an edit or of a batch.
@@ -159,11 +162,21 @@ impl Batch {
         Ok(())
     }
 
-    /// Moves a file.
+    /// Moves a file of the corpus.
     pub fn move_file(&mut self, from: &Path, to: &Path) {
         self.moves.push(Move {
             from: from.to_path_buf(),
             to: to.to_path_buf(),
+            named: false,
+        });
+    }
+
+    /// Moves a file that the corpus names but does not parse: an image, a sketch, an import.
+    pub fn move_named_file(&mut self, from: &Path, to: &Path) {
+        self.moves.push(Move {
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+            named: true,
         });
     }
 
@@ -196,6 +209,13 @@ impl Batch {
         }
         let mut files = Vec::new();
         for (path, mut edits) in by_file {
+            if corpus.file(path).is_none()
+                && edits.is_empty()
+                && let Some(to) = moves.get(path)
+            {
+                files.push(plan_named(corpus, path, to)?);
+                continue;
+            }
             let file = corpus.tree(path).map_err(|error| match error {
                 CorpusError::Unknown(path) => EditError::Unknown(path),
                 other => EditError::Read(other.to_string()),
@@ -244,12 +264,7 @@ impl Batch {
                 .cloned()
                 .unwrap_or_else(|| path.to_path_buf());
             if bytes != file.bytes || to != path {
-                if !resolves_under(&corpus.root, path) || !resolves_under(&corpus.root, &to) {
-                    return Err(EditError::Outside(shown));
-                }
-                if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-                    return Err(EditError::Link(shown));
-                }
+                check_place(corpus, path, &to)?;
                 files.push(PlannedFile {
                     from: path.to_path_buf(),
                     to,
@@ -273,7 +288,7 @@ impl Batch {
                 to: corpus.shown(&step.to),
                 reason: reason.to_owned(),
             };
-            if corpus.file(&step.from).is_none() {
+            if corpus.file(&step.from).is_none() && !step.named {
                 return Err(refuse("the file is not in the corpus"));
             }
             if step.to.exists() {
@@ -288,6 +303,40 @@ impl Batch {
         }
         Ok(moves)
     }
+}
+
+/// Refuses to change `path` or to move it to `to` if one of them leads outside the root, or if
+/// `path` is a symbolic link (rule V-11).
+fn check_place(corpus: &Corpus, path: &Path, to: &Path) -> Result<(), EditError> {
+    if !resolves_under(&corpus.root, path) || !resolves_under(&corpus.root, to) {
+        return Err(EditError::Outside(corpus.shown(path)));
+    }
+    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(EditError::Link(corpus.shown(path)));
+    }
+    Ok(())
+}
+
+/// The move of a file that the corpus does not parse: its bytes do not change. Its place is
+/// checked before it is read.
+fn plan_named(corpus: &Corpus, from: &Path, to: &Path) -> Result<PlannedFile, EditError> {
+    check_place(corpus, from, to)?;
+    if !from.is_file() {
+        return Err(EditError::Move {
+            from: corpus.shown(from),
+            to: corpus.shown(to),
+            reason: "the file does not exist".to_owned(),
+        });
+    }
+    let bytes = std::fs::read(from)
+        .map_err(|error| EditError::Read(format!("cannot read {}: {error}", corpus.shown(from))))?;
+    Ok(PlannedFile {
+        from: from.to_path_buf(),
+        to: to.to_path_buf(),
+        checksum: checksum(&bytes),
+        bytes,
+        lines: Vec::new(),
+    })
 }
 
 /// The quoted form of an argument (rule V-08).
@@ -621,11 +670,17 @@ fn line_start(bytes: &[u8], offset: usize) -> usize {
         .map_or(0, |index| index + 1)
 }
 
-fn line_end(bytes: &[u8], offset: usize) -> usize {
+pub(crate) fn line_end(bytes: &[u8], offset: usize) -> usize {
     bytes[offset..]
         .iter()
         .position(|&byte| byte == b'\n')
         .map_or(bytes.len(), |index| offset + index)
+}
+
+/// The text of a line, without its line end.
+pub(crate) fn line_text(line: &[u8], encoding: &'static Encoding) -> String {
+    let (text, _) = encoding.decode_without_bom_handling(line);
+    text.trim_end_matches(['\r', '\n']).to_owned()
 }
 
 /// Puts the temporary file at `to`. The new path of a move must stay free: a hard link fails if
@@ -744,12 +799,8 @@ fn changed_lines(bytes: &[u8], edits: &[Resolved]) -> Vec<ChangedLine> {
                 at = edit.span.end;
             }
             new.extend_from_slice(&bytes[at..range.end]);
-            let decode = |slice: &[u8]| {
-                let (text, _) = encoding.decode_without_bom_handling(slice);
-                text.trim_end_matches(['\r', '\n']).to_owned()
-            };
-            let old = decode(&bytes[range.clone()]);
-            let new = decode(&new);
+            let old = line_text(&bytes[range.clone()], encoding);
+            let new = line_text(&new, encoding);
             (old != new).then(|| ChangedLine {
                 line: line_number(bytes, range.start),
                 old,

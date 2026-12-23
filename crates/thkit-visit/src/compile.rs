@@ -115,7 +115,7 @@ impl<'a> Compiler<'a> {
             outputs: Vec::new(),
         };
         copy_tree(&corpus.root, &folder, (&corpus.root, &folder), &self.work)?;
-        crate::lfs::resolve(corpus, thconfig, &[&folder])?;
+        crate::lfs::resolve(corpus, thconfig, &[&folder], None)?;
         for file in &project.files {
             if file.role == FileRole::Config {
                 strip_commands(corpus, &folder, &file.path, &["system"])?;

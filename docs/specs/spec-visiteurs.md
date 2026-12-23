@@ -21,7 +21,10 @@ Vocabulaire :
 - **V-01** Un corpus se charge depuis une liste de `thconfig` (P-24 et P-25). Il garde les
   projets, leurs inclusions résolues et la liste de leurs fichiers, une fois chacun. Il ne garde
   aucun arbre : un parcours analyse chaque fichier quand il le visite, puis le libère. La mémoire
-  reste ainsi celle des projets.
+  reste ainsi celle des projets. `Corpus::from_repository` charge tous les projets d'un dépôt.
+  `Corpus::from_repository_within` fait de même dans la racine du dépôt (P-26) : le corpus ne
+  contient alors aucun fichier hors de la racine, et aucune transformation ne teste un chemin
+  hors de la racine pour y chercher une inclusion.
 - **V-02** Chaque nœud d'un fichier de données a un contexte de `survey` : le nom complet du
   `survey` qui le contient. Ce contexte part du `survey` qui contient l'inclusion du fichier
   (première inclusion, P-22), puis suit les blocs `survey` du fichier. Un nœud d'un fichier de
@@ -71,7 +74,9 @@ Vocabulaire :
   tombent au même octet. Le lot est alors refusé ; le message cite les deux modifications
   (fichier, ligne, colonne, ancien et nouveau texte).
 - **V-11** Un lot refuse aussi un déplacement vers un chemin qui existe déjà, deux déplacements
-  vers le même chemin, et un déplacement d'un fichier hors du corpus. Il refuse de changer un
+  vers le même chemin, et un déplacement d'un fichier hors du corpus. Une image, un croquis ou un
+  fichier d'`import` se déplace par une modification à part (`Batch::move_named_file`) : ses
+  octets ne changent pas, et le lot le refuse s'il n'existe pas. Le lot refuse de changer un
   fichier hors de la racine du dépôt, même inclus par un projet du dépôt (`input ../commun/x`).
   Le contrôle résout les liens symboliques : un dossier lié hors du dépôt est hors du dépôt. Il
   refuse aussi de changer un fichier qui est un lien symbolique. Ces refus valent pour l'écriture
@@ -95,7 +100,8 @@ Vocabulaire :
 ## Déplacer ou renommer un fichier
 
 - **V-14** Le déplacement d'un fichier `de` vers `vers` corrige chaque chemin du corpus qui vise
-  `de` :
+  `de`. Le fichier `de` est un fichier de données du corpus, ou un fichier que le corpus nomme :
+  image, croquis `.xvi`, fichier d'`import`. Les chemins corrigés sont :
 
   | Chemin | Dossier de résolution |
   |---|---|
@@ -108,20 +114,48 @@ Vocabulaire :
 - **V-15** Le nouveau chemin est relatif au même dossier de résolution, avec des `/`. S'il
   omettait le suffixe que Therion ajoute (`.th`, `.th2`), il l'omet encore quand `vers` finit par
   le même suffixe. Un nom absolu reste absolu : il change s'il vise le fichier déplacé, avec la
-  même règle de suffixe, et reste intact sinon.
+  même règle de suffixe, et reste intact sinon. Une ligne de XTherion est une liste Tcl : un
+  chemin qui contient un blanc ou un caractère que Tcl lit (`$`, `[`, `;`…) s'y écrit entre
+  accolades. Un argument de Therion suit V-08.
 - **V-16** Les chemins relatifs écrits dans le fichier déplacé et résolus depuis son dossier
   changent pour viser les mêmes fichiers depuis le nouveau dossier. Les chemins absolus du
   fichier déplacé ne changent pas, ni ses chemins relatifs quand son dossier ne change pas.
 - **V-17** Le déplacement est refusé dans ces cas :
 
   - le fichier est un fichier de configuration ;
-  - le nouveau chemin est hors du dépôt ;
+  - aucun projet ne lit ni ne nomme le fichier ;
+  - le nouveau chemin est hors du dépôt, ou contient un caractère de contrôle : un saut de ligne
+    ajouterait une commande aux fichiers corrigés ;
   - un chemin à corriger ne peut pas s'écrire à sa place (argument coupé par une jonction de
-    lignes) ;
+    lignes, accolades sans paire dans une ligne de XTherion) ;
   - un candidat que Therion essaie avant le nouveau chemin existe déjà (S-18) ;
   - une autre inclusion trouverait le fichier déplacé avant sa cible actuelle. Ce contrôle compare
     les candidats de l'inclusion sans lire le disque ;
   - une inclusion introuvable aujourd'hui trouverait le fichier déplacé.
+
+  Une image introuvable aujourd'hui ne fait pas refuser le déplacement : elle trouve alors son
+  fichier.
+
+## Lister les chemins d'un corpus
+
+- **V-28** `references` liste chaque chemin que les fichiers du corpus nomment : ceux du tableau
+  de V-14, sans les chemins de sortie. Les chemins suivent l'ordre des fichiers du corpus, puis
+  l'ordre de chaque fichier. Chaque référence donne :
+
+  | Donnée | Contenu |
+  |---|---|
+  | fichier, ligne, colonne | la place du chemin (P-17) |
+  | texte | la ligne physique entière, telle que le mode à blanc la donne (V-12) |
+  | commande | `input`, `source`, `import`, `bitmap`, `map-image`, `-sketch` ou `xth_me_image_insert` |
+  | nom | le chemin écrit |
+  | cible | le chemin normalisé du fichier nommé |
+  | présence | vrai si la cible est un fichier dans la racine |
+
+  Une inclusion a une référence par cible : le chemin de recherche dépend du projet. La cible
+  d'une inclusion introuvable est son nom dans le premier dossier que Therion essaie, sans suffixe
+  ajouté. Un chemin hors de la racine est absent, sans test du disque : personne n'apprend si un
+  fichier de la machine existe. Dans un corpus borné (V-01), une cible qui sort de la racine par
+  un lien symbolique est absente aussi.
 
 ## Renommer un `survey`
 
