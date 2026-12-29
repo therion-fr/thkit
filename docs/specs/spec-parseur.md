@@ -159,8 +159,9 @@ Vocabulaire :
   la ligne et la colonne de sa définition. Un fichier lu une seule fois (P-20) place ses `survey`
   sous sa première inclusion seulement.
 - **P-23** Dans un fichier de données, `input` et `encoding` valent dans tout bloc, ligne de code
-  d'un `layout` comprise : `thinput` les lit avant les blocs. Un bloc `source` d'un `thconfig` se
-  lit à sa place parmi les sources de la configuration.
+  d'un `layout` comprise : `thinput` les lit avant les blocs. `import` n'y vaut pas : sur une ligne
+  de code d'un `layout`, c'est du texte (TeX, MetaPost). Un bloc `source` d'un `thconfig` se lit à
+  sa place parmi les sources de la configuration.
 - **P-24** Le parseur donne un projet sous deux formes. `load_project` rend le projet et l'arbre
   de chaque fichier lu. `read_project` rend le projet seul ; le balayage d'un dépôt garde, d'un
   projet à l'autre, le résumé de chaque fichier de données et ne lit ce fichier qu'une fois.

@@ -13,10 +13,7 @@ use std::rc::Rc;
 use crate::export::{Export, parse_export};
 use crate::occurrences::{Occurrence, occurrences};
 use crate::paths::normalize;
-use crate::text::{CommandParts, command_parts};
-use crate::tree::{
-    Block, BlockKind, Command, FileKind, LineKind, Node, Position, SourceFile, Typed, parse,
-};
+use crate::tree::{Block, BlockKind, Command, FileKind, Node, Position, SourceFile, Typed, parse};
 
 /// Suffixes that Therion tries on the name of a data file (`thdatareader.cxx`).
 const DATA_SUFFIXES: [&str; 3] = ["", ".th", ".th2"];
@@ -76,7 +73,7 @@ pub struct Link {
     pub file: PathBuf,
     /// The command: `input`, `source` or `import`.
     pub command: &'static str,
-    /// Where the name stands; `None` for an `input` on a line of layout code.
+    /// Where the name stands; `None` if its place is not known.
     pub position: Option<Position>,
     /// The name given to the command.
     pub name: String,
@@ -378,18 +375,12 @@ enum Event {
 }
 
 /// The commands that the loader reads (`input`, `import`, `encoding`) and the `survey` blocks of
-/// data nodes, in order. A line of layout code counts too: `thinput` reads it first.
+/// data nodes, in order. A line node holds none of them: the tree gives an `input` or an `encoding`
+/// in the code of a layout as a command, and `import` there is text (rule P-23).
 fn summarize(nodes: &[Node], events: &mut Vec<Event>) {
     for node in nodes {
         match node {
-            Node::Line(line) => {
-                if line.kind == LineKind::Code
-                    && let Some(CommandParts { name, args }) = command_parts(&line.line.text)
-                {
-                    let args = args.into_iter().map(|(arg, _)| arg).collect();
-                    push_read(events, &name.0, args, line.line.last, None);
-                }
-            }
+            Node::Line(_) => {}
             Node::Command(command) => push_command(events, command),
             Node::Block(block) => {
                 push_command(events, &block.open);
@@ -414,25 +405,11 @@ fn summarize(nodes: &[Node], events: &mut Vec<Event>) {
 
 fn push_command(events: &mut Vec<Event>, command: &Command) {
     if matches!(command.name.as_str(), "input" | "import" | "encoding") {
-        let args = command.args.iter().map(|arg| arg.text.clone()).collect();
-        let at = command.args.first().map(|arg| arg.position);
-        push_read(events, &command.name, args, command.line.last, at);
-    }
-}
-
-fn push_read(
-    events: &mut Vec<Event>,
-    name: &str,
-    args: Vec<String>,
-    line: usize,
-    at: Option<Position>,
-) {
-    if matches!(name, "input" | "import" | "encoding") {
         events.push(Event::Read {
-            name: name.to_owned(),
-            args,
-            line,
-            at,
+            name: command.name.clone(),
+            args: command.args.iter().map(|arg| arg.text.clone()).collect(),
+            line: command.line.last,
+            at: command.args.first().map(|arg| arg.position),
         });
     }
 }
@@ -1688,16 +1665,24 @@ endsurvey
                     "layout l
   code metapost
   input b
-  import c.3d
+  import metapost
+  import code.3d
+  encoding klingon
 endlayout
+import c.3d
 ",
                 ),
                 ("b.th", ""),
+                ("code.3d", ""),
                 ("c.3d", ""),
             ],
         );
         let project = read_project(&tree.path("thconfig")).unwrap();
         let files: Vec<_> = project.files.iter().map(|file| file.path.clone()).collect();
+        // `import` in the code is text, whether its file exists or not.
         assert_eq!(tree.relative(files), ["thconfig", "a.th", "b.th", "c.3d"]);
+        assert_eq!(project.missing, []);
+        assert_eq!(project.diagnostics.len(), 1);
+        assert_eq!(project.diagnostics[0].message, "unknown encoding `klingon`");
     }
 }

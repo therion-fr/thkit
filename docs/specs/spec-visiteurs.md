@@ -151,6 +151,9 @@ Vocabulaire :
   | cible | le chemin normalisé du fichier nommé |
   | présence | vrai si la cible est un fichier dans la racine |
 
+  Les références d'une même ligne physique partagent un seul texte en mémoire. Les textes gardés ne
+  dépassent donc pas la taille du texte décodé des fichiers.
+
   Une inclusion a une référence par cible : le chemin de recherche dépend du projet. La cible
   d'une inclusion introuvable est son nom dans le premier dossier que Therion essaie, sans suffixe
   ajouté. Un chemin hors de la racine est absent, sans test du disque : personne n'apprend si un

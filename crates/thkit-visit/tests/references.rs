@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, reason = "tests fail loudly")]
 
 use std::path::Path;
+use std::sync::Arc;
 
 use thkit_parser::paths::relative_to;
 use thkit_testkit::TempTree;
@@ -77,9 +78,9 @@ fn lists_every_path_with_its_target() {
             "a/plan.th2:3:43 -sketch gone.png -> a/gone.png absent",
         ]
     );
-    assert_eq!(found[2].text, "source gone");
+    assert_eq!(&*found[2].text, "source gone");
     assert_eq!(
-        found[8].text,
+        &*found[8].text,
         "    bitmap \"my photo.jpg\" [0 0 1 1 10 10 2 2]"
     );
 }
@@ -105,7 +106,7 @@ fn gives_the_line_that_a_batch_changes() {
     let reference = &found[1];
     assert_eq!(reference.name, "data/x.th");
     assert_eq!(
-        (reference.position.line, reference.text.as_str()),
+        (reference.position.line, &*reference.text),
         (5, "    data/x.th # été")
     );
     let plan = move_file(&corpus, "data/x.th".as_ref(), "y.th".as_ref())
@@ -119,8 +120,85 @@ fn gives_the_line_that_a_batch_changes() {
         .map(|file| &file.lines[0])
         .unwrap();
     assert_eq!(line.line, reference.position.line);
-    assert_eq!(line.old, reference.text);
+    assert_eq!(*line.old, *reference.text);
     assert_eq!(line.new, "    y.th # été");
+}
+
+/// The texts of the references, each allocation once.
+fn distinct_texts(references: &[Reference]) -> Vec<&Arc<str>> {
+    let mut texts: Vec<&Arc<str>> = Vec::new();
+    for reference in references {
+        if !texts.iter().any(|text| Arc::ptr_eq(text, &reference.text)) {
+            texts.push(&reference.text);
+        }
+    }
+    texts
+}
+
+/// A long line with many paths is kept once, not once for each path.
+#[test]
+fn the_references_of_a_line_share_its_text() {
+    let scrap = format!("scrap s{}", " -sketch a.png 0 0".repeat(3000));
+    let drawing = format!("{scrap}\nendscrap\n");
+    let tree = TempTree::new(
+        "references-shared",
+        &[
+            ("thconfig", b"source c.th2\n"),
+            ("c.th2", drawing.as_bytes()),
+        ],
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let found = references(&corpus).unwrap();
+    assert_eq!(found.len(), 3001);
+    let texts = distinct_texts(&found);
+    assert_eq!(texts.len(), 2);
+    assert_eq!(&**texts[0], "source c.th2");
+    assert_eq!(**texts[1], *scrap);
+}
+
+/// The physical lines that `\` joins keep a text each, shared by the paths of that line only.
+#[test]
+fn joined_lines_keep_their_own_text() {
+    let tree = TempTree::new(
+        "references-joined",
+        &[
+            ("thconfig", b"source c.th2\n"),
+            (
+                "c.th2",
+                b"scrap s -sketch a.png 0 0 -sketch b.png 0 0 \\\n  -sketch c.png 0 0 \
+                  -sketch d.png 0 0\nendscrap\n",
+            ),
+        ],
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let found = references(&corpus).unwrap();
+    let texts: Vec<&str> = found[1..].iter().map(|one| &*one.text).collect();
+    let first = "scrap s -sketch a.png 0 0 -sketch b.png 0 0 \\";
+    let second = "  -sketch c.png 0 0 -sketch d.png 0 0";
+    assert_eq!(texts, [first, first, second, second]);
+    assert_eq!(distinct_texts(&found[1..]).len(), 2);
+}
+
+/// The last line of a file and the first of the next one have the same number: each reference
+/// keeps the text of its own file.
+#[test]
+fn the_same_line_of_two_files_keeps_two_texts() {
+    let tree = TempTree::new(
+        "references-files",
+        &[
+            ("thconfig", b"source a.th\n"),
+            ("a.th", b"input b.th # from a\n"),
+            ("b.th", b"input c.th # from b\n"),
+            ("c.th", b""),
+        ],
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let found = references(&corpus).unwrap();
+    let texts: Vec<&str> = found.iter().map(|one| &*one.text).collect();
+    assert_eq!(
+        texts,
+        ["source a.th", "input b.th # from a", "input c.th # from b"]
+    );
 }
 
 /// The loader follows an `input` in the layout code of a data file: it names a file too.
@@ -146,7 +224,7 @@ fn lists_the_inclusions_of_layout_code() {
             "c.th:4:11 input lost -> lost absent"
         ]
     );
-    assert_eq!(found[1].text, "    input x");
+    assert_eq!(&*found[1].text, "    input x");
 }
 
 /// The search path depends on the project: one inclusion can lead to two files, and be missing

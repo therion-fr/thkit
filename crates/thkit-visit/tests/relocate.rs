@@ -340,6 +340,32 @@ fn moves_a_sketch_and_an_import() {
     );
 }
 
+/// `import` in the code of a layout is text: it does not stop the move of a file of that name.
+#[test]
+fn ignores_an_import_in_layout_code() {
+    let tree = TempTree::new(
+        "relocate-code",
+        &[
+            ("thconfig", b"source c.th\n"),
+            (
+                "c.th",
+                b"layout l\n  code metapost\n  import old.3d\nendlayout\nimport old.3d\n",
+            ),
+            ("old.3d", b"model"),
+        ],
+    );
+    let corpus = Corpus::from_repository(tree.root(), &[]).unwrap();
+    let plan = move_file(&corpus, "old.3d".as_ref(), "sub/old.3d".as_ref())
+        .unwrap()
+        .plan(&corpus)
+        .unwrap();
+    assert_eq!(
+        plan.report(),
+        "move old.3d -> sub/old.3d\n\
+         c.th:5\n  - import old.3d\n  + import sub/old.3d\n"
+    );
+}
+
 #[test]
 fn refuses_to_move_a_file_that_nothing_names_or_that_is_absent() {
     let tree = drawings();

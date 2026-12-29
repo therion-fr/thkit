@@ -3,9 +3,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use thkit_parser::paths::normalize;
-use thkit_parser::tree::{Arg, Command, Line, LineKind, Position, TextLine, Typed};
+use thkit_parser::tree::{Arg, Command, Line, LineKind, Position, SourceFile, TextLine, Typed};
 use thkit_parser::typed::TypedOption;
 
 use crate::corpus::{Corpus, CorpusError};
@@ -21,7 +22,8 @@ pub struct Reference {
     pub position: Position,
     /// The physical line that holds the path, without its line end: the same number and the same
     /// text as [`ChangedLine`](crate::ChangedLine) gives if a batch changes the path.
-    pub text: String,
+    /// The references of one physical line share one text.
+    pub text: Arc<str>,
     /// What names the path: `input`, `source`, `import`, `bitmap`, `map-image`, `-sketch`, or
     /// `xth_me_image_insert` for the background image of `XTherion`.
     pub command: &'static str,
@@ -50,10 +52,11 @@ pub fn references(corpus: &Corpus) -> Result<Vec<Reference>, CorpusError> {
         found: HashMap::new(),
         missing: HashMap::new(),
         present: HashMap::new(),
+        last_line: None,
         references: Vec::new(),
     };
     for link in &corpus.links {
-        // Without a position, the word stands in MetaPost or TeX code: Therion reads no file.
+        // Without a position, no command of the tree matches the link.
         let Some(position) = link.position else {
             continue;
         };
@@ -105,6 +108,8 @@ struct Finder<'a> {
     missing: HashMap<(&'a Path, usize, &'a str), BTreeSet<&'a Path>>,
     /// The targets already tested on the disk.
     present: HashMap<PathBuf, bool>,
+    /// The physical line of the last reference, in the file being read: its number and its text.
+    last_line: Option<(usize, Arc<str>)>,
     references: Vec<Reference>,
 }
 
@@ -124,6 +129,19 @@ impl Finder<'_> {
         present
     }
 
+    /// The text of the physical line of a place, shared by the consecutive places of that line.
+    fn text(&mut self, context: &Context<'_>, place: &Place<'_>) -> Arc<str> {
+        let number = place.position.line;
+        if let Some((last, text)) = &self.last_line
+            && *last == number
+        {
+            return Arc::clone(text);
+        }
+        let text: Arc<str> = physical_line(&context.file.bytes, place).into();
+        self.last_line = Some((number, Arc::clone(&text)));
+        text
+    }
+
     fn push(
         &mut self,
         context: &Context<'_>,
@@ -133,10 +151,11 @@ impl Finder<'_> {
         target: PathBuf,
         present: bool,
     ) {
+        let text = self.text(context, place);
         self.references.push(Reference {
             file: context.file.path.clone(),
             position: place.position,
-            text: physical_line(&context.file.bytes, place),
+            text,
             command,
             name: name.to_owned(),
             target,
@@ -193,6 +212,10 @@ impl Finder<'_> {
 }
 
 impl Visitor for Finder<'_> {
+    fn enter_file(&mut self, _file: &SourceFile) {
+        self.last_line = None;
+    }
+
     fn line(&mut self, line: &TextLine, context: &Context<'_>) {
         if let LineKind::XTherion { image: Some(image) } = &line.kind {
             let place = Place {

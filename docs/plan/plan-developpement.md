@@ -19,6 +19,7 @@ CDS74/ngkarst.
 | E1 | #35 | `thkit-forge` : branches et pull requests, pour Underock (CDS74/underock#1) | #2 | fait |
 | E2 | #36 | Git LFS : `git-lfs` dans l'image, images lues par Therion téléchargées avant la compilation, pointeur non résolu signalé | #4 | fait (essai sur la forge à faire, CDS74/ansible#81) |
 | E3 | #41 | Références d'un dépôt dans sa racine, déplacement d'une image ou d'un croquis, pour Underock (CDS74/underock#61) | #6 | fait |
+| E4 | #43 | Mémoire bornée des références, `import` ignoré dans le code d'un `layout` | #41 | fait |
 
 ## Ordre
 
@@ -32,7 +33,7 @@ flowchart LR
     t29["#29 livre bilingue"]
     t2 --> t35["#35 branches et PR"]
     t4 --> t36["#36 Git LFS"]
-    t6 --> t41["#41 références"]
+    t6 --> t41["#41 références"] --> t43["#43 mémoire des références"]
 ```
 
 Le lot B (#2 à #4) livre l'outil de CI. Le lot C (#5, #6) remplace le lecteur minimal de #2 par le
